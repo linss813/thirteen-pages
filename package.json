@@ -1,0 +1,78 @@
+{
+  "name": "inkleaf",
+  "type": "module",
+  "version": "0.1.4",
+  "scripts": {
+    "dev": "vite",
+    "serve": "node server.mjs",
+    "build": "tsc --noEmit && vite build && node compress.mjs && vite build --mode lib && tsc --project tsconfig.lib.json",
+    "test": "vitest run",
+    "e2e": "for t in outline tools typing feedback work drag nest image roundtrip links sync sdk compat; do node tests/e2e/$t.mjs || exit 1; done"
+  },
+  "dependencies": {
+    "@blocknote/core": "^0.59.0",
+    "@floating-ui/dom": "^1.8.1",
+    "dompurify": "^3.5.2",
+    "fflate": "^0.8.4",
+    "geoip-country": "^5.0.202612300343",
+    "idb-keyval": "^6.3.0",
+    "lucide": "^1.96.0",
+    "shiki": "^4.8.3",
+    "sirv": "^3.0.2",
+    "ws": "^8.23.4",
+    "y-prosemirror": "^1.3.7",
+    "y-protocols": "^1.0.7",
+    "y-websocket": "2.1.0",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "vue": "^3.5.48"
+  },
+  "files": [
+    "dist/sdk",
+    "docs"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/types/core/index.d.ts",
+      "import": "./dist/sdk/core.js"
+    },
+    "./react": {
+      "types": "./dist/sdk/types/react/index.d.ts",
+      "import": "./dist/sdk/react.js"
+    },
+    "./vue": {
+      "types": "./dist/sdk/types/vue/index.d.ts",
+      "import": "./dist/sdk/vue.js"
+    },
+    "./element": {
+      "types": "./dist/sdk/types/element/index.d.ts",
+      "import": "./dist/sdk/element.js"
+    },
+    "./collab": {
+      "types": "./dist/sdk/types/collab/index.d.ts",
+      "import": "./dist/sdk/collab.js"
+    }
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "vue": ">=3.3"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
+  }
+}

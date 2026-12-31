@@ -1,0 +1,120 @@
+.ink-shade[hidden] {
+  display: none !important;
+}
+.ink-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: start center;
+  background: rgb(19 32 57 / 30%);
+  padding: clamp(22px, 14dvh, 150px) 12px 12px;
+  box-sizing: border-box;
+}
+.ink-modal {
+  width: min(460px, 100%);
+  max-height: 80dvh;
+  overflow: auto;
+  box-sizing: border-box;
+  background: #fff;
+  color: #273245;
+  padding: 20px;
+  border: 1px solid #e3e7ef;
+  border-radius: 14px;
+  box-shadow: 0 18px 65px #15213e26;
+  outline: none;
+  font:
+    14px/1.55 system-ui,
+    sans-serif;
+}
+.ink-modal * {
+  box-sizing: border-box;
+}
+.ink-modal strong {
+  font-size: 16px;
+}
+.ink-modal .ink-field {
+  width: 100%;
+  border: 1px solid #d9e0eb;
+  border-radius: 8px;
+  font: inherit;
+  padding: 10px 12px;
+  color: inherit;
+  background: white;
+  margin: 14px 0 4px;
+  outline: none;
+}
+.ink-modal .ink-field:focus {
+  border-color: #5886ea;
+  box-shadow: 0 0 0 3px #eaf1ff;
+}
+.ink-modal [role="alert"] {
+  display: block;
+  color: #ba3333;
+  font-size: 13px;
+}
+.ink-modal .ink-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+.ink-modal .ink-actions button {
+  font: inherit;
+  border: 0;
+  border-radius: 7px;
+  padding: 8px 16px;
+  cursor: pointer;
+  background: #f1f4f8;
+  color: #354259;
+  width: auto;
+}
+.ink-modal .ink-actions button[type="submit"] {
+  background: #3069d9;
+  color: white;
+}
+.ink-modal .ink-actions button.danger {
+  background: #c93d40;
+  color: white;
+}
+.ink-modal .ink-actions button:hover {
+  filter: brightness(0.96);
+}
+.ink-modal p {
+  overflow-wrap: anywhere;
+}
+.ink-shade {
+  grid-template-columns: minmax(0, 460px);
+  justify-content: center;
+}
+.ink-shade > .ink-modal,
+.ink-shade > .ink-dismiss {
+  grid-area: 1/1;
+}
+.ink-shade > .ink-dismiss {
+  align-self: start;
+  justify-self: end;
+  z-index: 1;
+  margin: 7px;
+  padding: 0;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  font: 20px/1 system-ui;
+  cursor: pointer;
+  border: 0;
+  border-radius: 7px;
+  color: #687384;
+  background: #fff;
+}
+.ink-shade > .ink-dismiss:hover {
+  background: #edf2fa;
+}
+.ink-modal > :first-child:not(form) {
+  padding-right: 22px;
+}
+.ink-modal > form > strong {
+  display: block;
+  padding-right: 20px;
+}
