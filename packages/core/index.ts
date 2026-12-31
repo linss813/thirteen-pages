@@ -1,3 +1,4 @@
+import { pasteGrid } from "../ui/tables";
 import { tr, locale } from "../i18n";
 import modalStyles from "../ui/modal.css?inline";
 import { createId } from "./id";
@@ -18,6 +19,7 @@ export type Options = {
   readOnly?: boolean;
   toolbar?: boolean;
   plugins?: Plugin[];
+  uploadAudio?: (file: File) => Promise<string>;
   uploadImage?: (file: File) => Promise<string>;
   resolveAsset?: (url: string) => Promise<string>;
   resolveLink?: (
@@ -90,6 +92,12 @@ export function createEditor(host: HTMLElement | ShadowRoot, o: Options = {}) {
   };
   const e: any = BlockNoteEditor.create({
     schema,
+    tables: {
+      splitCells: true,
+      headers: true,
+      cellBackgroundColor: true,
+      cellTextColor: true,
+    },
     dictionary: {
       ...(locale === "en" ? en : locale === "zh-TW" ? zhTW : zh),
       placeholders: {
@@ -133,6 +141,8 @@ export function createEditor(host: HTMLElement | ShadowRoot, o: Options = {}) {
         }
         return true;
       }
+      if ((!h || /<table/i.test(h)) && pasteGrid(e, data.getData("text/plain")))
+        return true;
       if (h) {
         const html = clean(h);
         const blocks = e.tryParseHTMLToBlocks(html);
@@ -287,25 +297,31 @@ export function createEditor(host: HTMLElement | ShadowRoot, o: Options = {}) {
     return blocks.map((b) => {
       const p = plugins.find((p) => p.type === b.type);
       return {
-        ...(b.type === "callout"
-          ? { type: "quote", content: b.content }
-          : b.type === "linkCard"
-            ? {
-                type: "paragraph",
-                content: [
-                  {
-                    type: "link",
-                    href: b.props.url,
-                    content: b.props.title || b.props.url,
-                  },
-                ],
-              }
-            : p && (!p.inline || p.markdown)
+        ...(["treeDiagram", "htmlEmbed"].includes(b.type)
+          ? {
+              type: "codeBlock",
+              props: { language: b.type === "htmlEmbed" ? "html" : "text" },
+              content: b.props.source,
+            }
+          : b.type === "callout"
+            ? { type: "quote", content: b.content }
+            : b.type === "linkCard"
               ? {
                   type: "paragraph",
-                  content: p.markdown?.(b) || "[" + p.label + "]",
+                  content: [
+                    {
+                      type: "link",
+                      href: b.props.url,
+                      content: b.props.title || b.props.url,
+                    },
+                  ],
                 }
-              : b),
+              : p && (!p.inline || p.markdown)
+                ? {
+                    type: "paragraph",
+                    content: p.markdown?.(b) || "[" + p.label + "]",
+                  }
+                : b),
         children: md(b.children || []),
       };
     });

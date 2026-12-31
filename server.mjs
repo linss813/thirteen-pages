@@ -43,7 +43,7 @@ const same = (req) =>
   req.headers.origin === "https://" + req.headers.host;
 let count = 0;
 setInterval(() => (count = 0), 60000).unref();
-const server = http.createServer(async (req, res) => {
+export const server = http.createServer(async (req, res) => {
   res.setHeader("Referrer-Policy", "no-referrer");
   if (
     ["/", "/index.html"].includes(req.url.split("?")[0]) &&

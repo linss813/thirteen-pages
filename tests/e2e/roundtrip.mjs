@@ -28,6 +28,9 @@ try {
   );
   await click("#top .export");
   const zip = await download(3);
+  const prevId = await p.evaluate(() => localStorage.getItem("last"));
+  const title = await p.locator(".title textarea").inputValue();
+  const content = await p.locator(".bn-editor").textContent();
   const [file] = await Promise.all([
     p.waitForEvent("filechooser"),
     click("footer button"),
@@ -43,7 +46,9 @@ try {
     await p.locator("#toast").textContent(),
     await p.locator(".doc").count(),
   );
-  assert.equal(await p.locator(".doc").count(), 8);
+  await p.waitForFunction((id) => localStorage.getItem("last") !== id, prevId);
+  assert.equal(await p.locator(".title textarea").inputValue(), title);
+  assert.equal(await p.locator(".bn-editor").textContent(), content);
   await p.setViewportSize({ width: 390, height: 844 });
   await p.reload();
   await p.locator(".bn-editor").waitFor();

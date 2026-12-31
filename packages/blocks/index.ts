@@ -1,3 +1,4 @@
+import { embeds } from "./embeds";
 import { tr } from "../i18n";
 import {
   BlockNoteSchema,
@@ -23,6 +24,7 @@ export type Plugin = {
 };
 const div = () => document.createElement("div");
 export const builtin: Plugin[] = [
+  ...embeds,
   {
     type: "callout",
     label: tr("提示块"),

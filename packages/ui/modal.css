@@ -118,3 +118,54 @@
   display: block;
   padding-right: 20px;
 }
+.ink-modal textarea.ink-field {
+  height: 190px;
+  resize: vertical;
+  font: 14px/1.6 monospace;
+  display: block;
+}
+.ink-modal input[type="file"] {
+  display: block;
+  margin-top: 14px;
+  max-width: 100%;
+}
+.ink-modal textarea.ink-field.audio-url {
+  height: 68px;
+  font: 14px/1.5 system-ui;
+  resize: none;
+}
+.ink-modal .audio-help {
+  color: #697993;
+  font: 12px/1.6 system-ui;
+  margin-top: 6px;
+}
+.ink-modal .audio-upload {
+  display: block;
+  margin: 18px 0;
+  font: 500 13px system-ui;
+}
+.ink-modal :is(.audio-upload, .workspace-brand-form) input[type="file"] {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  margin-top: 8px;
+  font: 13px system-ui;
+  color: #65758e;
+  border: 1px dashed #bfcde4;
+  background: #f8faff;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.ink-modal input::file-selector-button {
+  border: 0;
+  padding: 7px 12px;
+  margin-right: 12px;
+  border-radius: 6px;
+  background: #e6eeff;
+  color: #2555bf;
+  font: 500 13px system-ui;
+  cursor: pointer;
+}
+.ink-modal input:hover::file-selector-button {
+  background: #d9e5ff;
+}

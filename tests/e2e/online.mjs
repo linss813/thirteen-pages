@@ -80,6 +80,8 @@ try {
   await a.locator("aside").waitFor({ state: "hidden" });
   await a.getByLabel("正文评论内容").fill("一起确认这段");
   await a.getByTitle("发送评论").click();
+  await a.locator(".note-pop").waitFor();
+  await a.locator(".note-list").getByText("一起确认这段").waitFor();
   await b.getByTitle("查看段落评论").click();
   await b
     .locator(".note-list blockquote")
@@ -88,8 +90,21 @@ try {
   await b.locator(".note-list").getByText("回复", { exact: true }).click();
   await b.getByLabel("正文评论内容").fill("已确认");
   await b.keyboard.press("Enter");
-  await a.getByTitle("查看段落评论").click();
+  await b.locator(".note-reply").waitFor();
+  await b.getByTitle("收起回复").click();
+  await b.locator(".note-reply").waitFor({ state: "detached" });
+  await b.getByTitle("展开回复").click();
+  await b.locator(".note-reply").waitFor();
   await a.locator(".note-reply").filter({ hasText: "已确认" }).waitFor();
+  await b.getByTitle("段落讨论", { exact: true }).click();
+  const search = b.getByRole("searchbox", { name: "搜索讨论" });
+  await search.fill("这条词不存在");
+  await b.getByText("没有匹配的讨论").waitFor();
+  await search.fill("已确认");
+  await b.locator(".remark .reply").filter({ hasText: "已确认" }).waitFor();
+  await b.getByTitle("最新优先").click();
+  await b.getByTitle("最早优先").waitFor();
+  await b.getByTitle("关闭讨论").click();
   await a.locator(".note-list").getByText("解决", { exact: true }).click();
   await b.locator(".note-pins button").waitFor({ state: "detached" });
   for (const p of [a, b]) await p.getByTitle("切换侧栏").click();

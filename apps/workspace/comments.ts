@@ -38,6 +38,34 @@ export function inlineComments(
     hint = form.querySelector("div")!,
     input = form.querySelector("input")!,
     submit = form.querySelector("button")!;
+  const handle = box.querySelector("header")!;
+  let dragged = false;
+  handle.title = tr("拖动评论窗口");
+  handle.onpointerdown = (event) => {
+    if (event.button !== 0 || (event.target as Element).closest("button"))
+      return;
+    event.preventDefault();
+    dragged = true;
+    const rect = box.getBoundingClientRect();
+    const dx = event.clientX - rect.left,
+      dy = event.clientY - rect.top;
+    handle.setPointerCapture(event.pointerId);
+    handle.onpointermove = (move) => {
+      box.style.left =
+        Math.max(
+          8,
+          Math.min(innerWidth - box.offsetWidth - 8, move.clientX - dx),
+        ) + "px";
+      box.style.top =
+        Math.max(
+          8,
+          Math.min(innerHeight - box.offsetHeight - 8, move.clientY - dy),
+        ) + "px";
+    };
+  };
+  handle.onlostpointercapture = () => {
+    handle.onpointermove = null;
+  };
   closeButton.append(createElement(X));
   submit.append(createElement(Send));
   let active = "",
@@ -74,6 +102,7 @@ export function inlineComments(
       editor.focus({ preventScroll: true });
     }
   };
+  const collapsed = new Set<string>();
   function render() {
     if (!active) return;
     const rows = [...comments]
@@ -105,16 +134,37 @@ export function inlineComments(
     }
     for (const [key, item] of rows) {
       const card = document.createElement("section");
+      const top = document.createElement("div");
+      top.className = "note-thread-head";
       if (item.quote) {
         const q = document.createElement("blockquote");
         q.textContent = item.quote;
-        card.append(q);
+        top.append(q);
       }
-      card.append(line(item));
-      for (const r of [...replies.values()]
+      top.append(line(item));
+      card.append(top);
+      const messages = [...replies.values()]
         .filter((r) => r?.thread === key)
-        .sort((a, b) => a.time - b.time))
-        card.append(line(r, true));
+        .sort((a, b) => a.time - b.time);
+      const expanded = messages.length > 0 && !collapsed.has(key);
+      card.classList.toggle("note-expanded", expanded);
+      const actions = document.createElement("div");
+      actions.className = "note-thread-actions";
+      top.querySelector("b")?.before(actions);
+      if (messages.length) {
+        const toggle = document.createElement("button");
+        toggle.ariaExpanded = String(expanded);
+        toggle.textContent = (expanded ? "▾ " : "▸ ") + messages.length;
+        toggle.title = tr(expanded ? "收起回复" : "展开回复");
+        toggle.ariaLabel = toggle.title;
+        toggle.onclick = () => {
+          if (expanded) collapsed.add(key);
+          else collapsed.delete(key);
+          render();
+        };
+        actions.append(toggle);
+      }
+      if (expanded) for (const r of messages) card.append(line(r, true));
       if (!readonly()) {
         const reply = document.createElement("button"),
           done = document.createElement("button");
@@ -132,7 +182,7 @@ export function inlineComments(
             return notify(tr("请先发送当前回复"));
           comments.set(key, { ...item, done: true });
         };
-        card.append(reply, done);
+        actions.append(reply, done);
       }
       list.append(card);
     }
@@ -154,7 +204,9 @@ export function inlineComments(
     if (target) replies.set(createId(), { ...msg, thread: target });
     else
       comments.set(createId(), { ...msg, block: active, quote, done: false });
-    close();
+    if (target) collapsed.delete(target);
+    render();
+    input.focus({ preventScroll: true });
   };
   function open(block: string, text = "", range?: Range) {
     const el = node(block);
@@ -164,6 +216,7 @@ export function inlineComments(
       return notify(tr("请先发送当前草稿或关闭评论窗口"));
     }
     close();
+    dragged = false;
     active = block;
     quote = text;
     box.hidden = false;
@@ -184,7 +237,7 @@ export function inlineComments(
         placement: range ? "bottom-start" : "bottom-end",
         middleware: [offset(8), flip(), shift({ padding: 10 })],
       }).then(({ x, y }) => {
-        if (active === block)
+        if (active === block && !dragged)
           Object.assign(box.style, { left: x + "px", top: y + "px" });
       });
     });

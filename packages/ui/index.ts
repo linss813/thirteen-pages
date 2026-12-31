@@ -1,3 +1,5 @@
+import { formats, tree } from "../blocks/embeds";
+import { grid, asTable, tableTools } from "./tables";
 import { tr } from "../i18n";
 import { modal } from "./modal";
 import { createId } from "../core/id";
@@ -31,7 +33,7 @@ import {
   PanelsTopLeft,
   Highlighter,
 } from "lucide";
-import { valid } from "../io";
+import { asset, valid } from "../io";
 import type { Options } from "../core";
 const insert = rawInsert as (editor: any, block: any) => any;
 export function controls(
@@ -318,6 +320,13 @@ export function controls(
       pop.replaceChildren();
       for (const [label, value, icon] of alignments) {
         const b = item(label, () => {
+          if (e.getTextCursorPosition().block.type === "table") {
+            e.getExtension("table-behavior")?.setCellSelectionTextAlignment(
+              value,
+            );
+            e.focus();
+            return;
+          }
           const blocks = selection();
           e.transact(() =>
             blocks.forEach((b: any) => {
@@ -396,7 +405,7 @@ export function controls(
       align.dataset.value = a?.[1] || "";
       align.replaceChildren(createElement(a?.[2] || AlignLeft));
     }
-    align.disabled = !a;
+    align.disabled = !a && b.type !== "table";
     less.disabled = !e.canUnnestBlock();
     more.disabled = !e.canNestBlock();
   }
@@ -417,6 +426,123 @@ export function controls(
       else bar.hidden = true;
     }
   });
+  tableTools(root, e, signal);
+  function sourcePanel(type: string, id?: string) {
+    const csv = type === "csv";
+    const [label, hint] = csv
+      ? [tr("导入 CSV"), "Name,Value\nA,10\nB,20"]
+      : formats[type];
+    const panel = editorPanel(label);
+    panel.innerHTML = `<form><strong></strong><textarea class="ink-field" maxlength="100000" spellcheck="false"></textarea><small role="alert"></small><div class="ink-actions"><button type="button">${tr("取消")}</button><button type="submit">${tr("应用")}</button></div></form>`;
+    const field = panel.querySelector("textarea")!;
+    field.placeholder = hint;
+    field.ariaLabel = label;
+    panel.querySelector("strong")!.textContent = label;
+    const initial = id ? e.getBlock(id).props.source : "";
+    field.value = initial;
+    const error = panel.querySelector("small")!;
+    const actions = panel.querySelector(".ink-actions")!;
+    const audioFile =
+      type === "audioEmbed" && o.uploadAudio
+        ? document.createElement("input")
+        : undefined;
+    if (type === "audioEmbed") {
+      field.classList.add("audio-url");
+      field.placeholder = tr("音频链接") + " · https://…";
+      const help = document.createElement("div");
+      help.className = "audio-help";
+      help.textContent = hint;
+      field.after(help);
+    }
+    if (audioFile) {
+      audioFile.type = "file";
+      audioFile.accept = "audio/*,.m4a,.flac,.ogg,.opus";
+      audioFile.ariaLabel = tr("上传音频");
+      audioFile.onchange = () => {
+        if (audioFile.files?.length) field.value = "";
+      };
+      field.oninput = () => {
+        audioFile.value = "";
+      };
+      const upload = document.createElement("label");
+      upload.className = "audio-upload";
+      upload.append(tr("上传音频") + " · ≤ 3 MB", audioFile);
+      field.nextElementSibling!.after(upload);
+    }
+    if (csv) {
+      const file = document.createElement("input");
+      file.type = "file";
+      file.accept = ".csv,.tsv";
+      file.onchange = async () => {
+        const f = file.files?.[0];
+        if (f) field.value = await f.text();
+      };
+      field.before(file);
+    } else if (type === "treeDiagram" || type === "htmlEmbed") {
+      const sample = document.createElement("button");
+      sample.type = "button";
+      sample.textContent = tr("填入示例");
+      sample.onclick = () => {
+        field.value = hint;
+        field.focus();
+      };
+      actions.prepend(sample);
+    }
+    actions
+      .querySelector("button:nth-last-child(2)")!
+      .addEventListener("click", () => panel.close());
+    panel.querySelector("form")!.onsubmit = async (ev) => {
+      ev.preventDefault();
+      if (!e.isEditable || signal.aborted) return;
+      const submit = actions.querySelector<HTMLButtonElement>("[type=submit]")!;
+      if (submit.disabled) return;
+      submit.disabled = true;
+      try {
+        const file = audioFile?.files?.[0];
+        const source = file
+          ? await o.uploadAudio!(file)
+          : csv
+            ? field.value
+            : field.value.trim();
+        if (!panel.isConnected || signal.aborted || !e.isEditable) return;
+        if (!source.trim() || source.length > 100000)
+          throw Error(tr("请输入内容，最多 10 万字符"));
+        if (type === "treeDiagram") tree(source);
+        if (
+          ["videoEmbed", "audioEmbed"].includes(type) &&
+          !valid(source, false) &&
+          !(
+            type === "audioEmbed" &&
+            asset(source) &&
+            (file || initial === source)
+          )
+        )
+          throw Error(tr("请输入完整的 HTTP 或 HTTPS 地址"));
+        const block = csv ? asTable(grid(source)) : { type, props: { source } };
+        if (id && e.getBlock(id)?.type !== type) return panel.close();
+        if (id && e.getBlock(id).props.source !== initial)
+          throw Error(tr("内容已更新，请复制草稿后重新打开"));
+        panel.close();
+        if (id) e.updateBlock(id, block);
+        else insert(e, block);
+      } catch (err) {
+        error.textContent = err instanceof Error ? err.message : String(err);
+      } finally {
+        submit.disabled = false;
+      }
+    };
+    panel.show();
+    field.focus();
+  }
+  root.addEventListener(
+    "ink-edit-embed",
+    (ev) => {
+      const b = e.getBlock((ev as CustomEvent).detail);
+      if (e.isEditable && b && Object.hasOwn(formats, b.type))
+        sourcePanel(b.type, b.id);
+    },
+    { signal },
+  );
   const entries: any[] = [
     [tr("正文"), "paragraph"],
     [tr("一级标题"), "heading", { level: 1 }],
@@ -433,9 +559,16 @@ export function controls(
     [tr("链接卡片"), "linkCard"],
     [tr("表格"), "table"],
     [tr("图片"), "image"],
+    ...Object.entries(formats).map(([key, [label]]) => [label, key]),
+    [tr("SQL 查询"), "sql"],
+    [tr("导入 CSV"), "csv"],
     ...(o.plugins || []).map((p) => [p.label, p.type]),
   ];
   function add(type: string, props?: any) {
+    if (type === "csv" || Object.hasOwn(formats, type))
+      return sourcePanel(type);
+    if (type === "sql")
+      return insert(e, { type: "codeBlock", props: { language: "sql" } });
     if (type === "linkCard") return card();
     if (type === "image") {
       const f = document.createElement("input");
@@ -491,6 +624,11 @@ export function controls(
     [tr("分割线")]: ["fgx", "fengexian"],
     [tr("链接卡片")]: ["lj", "ljkp", "lianjie", "kp"],
     [tr("表格")]: ["bg", "biaoge"],
+    [tr("嵌入视频")]: ["video", "sp", "shipin"],
+    [tr("嵌入音频")]: ["audio", "au", "yp"],
+    [tr("树状图")]: ["tree", "szt", "mindmap"],
+    [tr("嵌入 HTML")]: ["html"],
+    [tr("导入 CSV")]: ["csv", "excel", "tsv"],
     [tr("图片")]: ["tp", "tupian"],
   };
   function list(r: DOMRect, query = "") {
@@ -533,26 +671,6 @@ export function controls(
     const blocks = ids.map((i) => e.getBlock(i)).filter(Boolean),
       b = blocks[0];
     if (!b) return;
-    if (b.type === "table") {
-      const rows = b.content.rows;
-      item(tr("添加一行"), () =>
-        e.updateBlock(b, {
-          content: {
-            ...b.content,
-            rows: [...rows, { cells: rows[0].cells.map(() => "") }],
-          },
-        }),
-      );
-      item(tr("添加一列"), () =>
-        e.updateBlock(b, {
-          content: {
-            ...b.content,
-            columnWidths: [...(b.content.columnWidths || []), undefined],
-            rows: rows.map((r: any) => ({ ...r, cells: [...r.cells, ""] })),
-          },
-        }),
-      );
-    }
     if (b.type === "linkCard")
       item(tr("转为行内链接"), () =>
         e.updateBlock(b, {
@@ -879,16 +997,18 @@ export function controls(
     bar.classList.add("pinned");
     root.prepend(bar);
 
-    button(
-      bar,
-      tr("块操作"),
-      () =>
-        blockMenu(
-          [e.getTextCursorPosition().block.id],
-          bar.getBoundingClientRect(),
-        ),
-      GripVertical,
-    );
+    if (matchMedia("(pointer:coarse)").matches) {
+      const block = button(
+        bar,
+        tr("块操作"),
+        () =>
+          blockMenu(
+            [e.getTextCursorPosition().block.id],
+            block.getBoundingClientRect(),
+          ),
+        GripVertical,
+      );
+    }
   }
   refreshTools();
   const offFormat = e.onChange(refreshTools);

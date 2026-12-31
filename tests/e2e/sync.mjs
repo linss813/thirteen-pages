@@ -54,6 +54,20 @@ try {
   console.log("undo", await text(a), await text(b));
   assert.equal(await text(a), "world");
   assert.equal(await text(a), await text(b));
+  await a.locator(".bn-inline-content").first().click();
+  await a.keyboard.press("End");
+  await a.keyboard.press("Enter");
+  await a.keyboard.type("/tree", { delay: 50 });
+  await a.locator(".ink-pop button").first().click();
+  await a.locator("textarea.ink-field").fill("Project\n  Shared");
+  await a.locator(".ink-actions [type=submit]").click();
+  await b.locator("summary:text('Shared')").waitFor();
+  await a.locator(".bn-inline-content").last().click();
+  await a.keyboard.type("/table", { delay: 50 });
+  await a.locator(".ink-pop button").first().click();
+  await a.locator("td").first().click({ button: "right" });
+  await a.locator('[title="下方插行"]').click();
+  await b.locator("table tr").nth(3).waitFor();
   assert.equal(errors.length, 0);
 } finally {
   await browser.close();

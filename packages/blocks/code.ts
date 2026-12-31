@@ -1,3 +1,4 @@
+import { sqlFormat } from "./sql";
 import { tr } from "../i18n";
 import { picker, themes } from "./picker";
 import { defaultBlockSpecs } from "@blocknote/core";
@@ -47,6 +48,31 @@ export async function highlighter() {
     },
     langs: {
       ...bundledLanguages,
+      sql: async () => {
+        const {
+          default: [grammar, ...dependencies],
+        } = await bundledLanguages.sql();
+        return [
+          {
+            ...grammar,
+            patterns: [
+              {
+                match: "(?i)^\\s*(show)\\s+(databases|schemas|tables)\\b",
+                captures: {
+                  1: { name: "keyword.control.sql" },
+                  2: { name: "keyword.other.sql" },
+                },
+              },
+              {
+                match: "(?i)^\\s*(show)\\b",
+                captures: { 1: { name: "keyword.control.sql" } },
+              },
+              ...grammar.patterns,
+            ],
+          },
+          ...dependencies,
+        ];
+      },
       git: async () => [
         {
           repository: {},
@@ -167,6 +193,8 @@ export function codeSpec() {
           }
           setTimeout(() => (caption.textContent = tr("复制")), 1600);
         };
+        if (language(b.props.language) === "sql")
+          sqlFormat(head, pre, e, b.id, view.contentDOM);
         head.append(copy);
         pre.before(head);
         for (const name of ["pointerdown", "mousedown", "click", "keydown"])

@@ -66,6 +66,8 @@ export function clean(html: string) {
   });
   return root.innerHTML;
 }
+export const audioType =
+  /^(audio\/(mpeg|mp3|mp4|x-m4a|aac|ogg|opus|wav|x-wav|wave|webm|flac|x-flac)|application\/ogg)$/i;
 export const asset = (v: string) => /^asset:[\w-]+$/.test(v);
 export function check(doc: Doc) {
   if (
@@ -105,6 +107,8 @@ export function check(doc: Doc) {
         (b.id && (!/^[\w-]+$/.test(b.id) || ids.has(b.id)))
       )
         throw Error(tr("块类型或 ID 无效"));
+      if (b.type === "audioEmbed" && asset(b.props?.source || ""))
+        assets.add(b.props.source);
       if (b.id) ids.add(b.id);
       if (b.children) walk(b.children);
     }
@@ -158,7 +162,10 @@ export function importBundle(data: Uint8Array) {
   for (const id of check(doc)) {
     const bytes = files["assets/" + id.slice(6)],
       type = m.types[id];
-    if (!bytes || !/^image\/(png|jpeg|gif|webp|avif)$/.test(type))
+    if (
+      !bytes ||
+      (!/^image\/(png|jpeg|gif|webp|avif)$/.test(type) && !audioType.test(type))
+    )
       throw Error(tr("图片资源异常"));
     resources.set(id, new Blob([new Uint8Array(bytes)], { type }));
   }
