@@ -1,0 +1,27 @@
+name: Package 0.1 beta
+on:
+  push:
+    branches: [release/0.1]
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: eb2bfd08b4714e3a12fb83c02bf5ce50febd1972
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test && pnpm build
+      - run: node desktop/package.mjs && npm pack --pack-destination dist/release
+      - working-directory: dist/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shasum -a 256 *.zip *.tgz > SHA256SUMS.txt
+          gh release create 0.1 --target eb2bfd08b4714e3a12fb83c02bf5ce50febd1972 --prerelease --title "十三页 0.1 · 发行测试版" --notes "Windows x64、macOS Apple 芯片和 Intel 便携版，附 SDK 0.1.4。完整解压至可写目录，升级前备份 ThirteenPagesData。测试版未公证，Windows 未做发行签名。桌面协作限本机，跨设备协作请部署在线服务。" *.zip *.tgz SHA256SUMS.txt
