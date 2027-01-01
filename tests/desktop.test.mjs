@@ -22,17 +22,17 @@ afterEach(() => {
 
 describe("desktop server address", () => {
   it("accepts the deployed domain with or without a scheme and keeps the origin", () => {
-    expect(cfg.normalizeServerAddress("https://luenote.luen0511.com")).toBe(
-      "https://luenote.luen0511.com",
+    expect(cfg.normalizeServerAddress("https://notes.example.com")).toBe(
+      "https://notes.example.com",
     );
-    expect(cfg.normalizeServerAddress("luenote.luen0511.com")).toBe(
-      "https://luenote.luen0511.com",
+    expect(cfg.normalizeServerAddress("notes.example.com")).toBe(
+      "https://notes.example.com",
     );
     expect(
       cfg.normalizeServerAddress(
-        "  https://luenote.luen0511.com/c/docs?x=1#top  ",
+        "  https://notes.example.com/c/docs?x=1#top  ",
       ),
-    ).toBe("https://luenote.luen0511.com");
+    ).toBe("https://notes.example.com");
     expect(cfg.normalizeServerAddress("example.com:8443")).toBe(
       "https://example.com:8443",
     );
@@ -68,7 +68,9 @@ describe("desktop server address", () => {
         cfg.DesktopConfigError,
       );
     }
-    expect(() => cfg.normalizeServerAddress("")).toThrow(/请填写服务器地址/);
+    expect(() => cfg.normalizeServerAddress("")).toThrow(
+      "请填写服务器地址，例如 https://example.com",
+    );
   });
 });
 
@@ -78,9 +80,9 @@ describe("desktop server.txt", () => {
     expect(cfg.parseConfigText("# 说明\n\r\n")).toEqual({ mode: "unset" });
     expect(
       cfg.parseConfigText(
-        "\uFEFF# 十三页服务器\r\n\r\nhttps://luenote.luen0511.com/\r\n",
+        "\uFEFF# 十三页服务器\r\n\r\nhttps://notes.example.com/\r\n",
       ),
-    ).toEqual({ mode: "remote", origin: "https://luenote.luen0511.com" });
+    ).toEqual({ mode: "remote", origin: "https://notes.example.com" });
     expect(cfg.parseConfigText("\uFEFF  LOCAL  \n")).toEqual({
       mode: "local",
     });
@@ -103,15 +105,15 @@ describe("desktop server.txt", () => {
     expect(
       cfg.writeConfig(file, {
         action: "remote",
-        address: "luenote.luen0511.com/",
+        address: "notes.example.com/",
       }),
-    ).toBe("https://luenote.luen0511.com");
+    ).toBe("https://notes.example.com");
     expect(fs.readFileSync(file, "utf8")).toBe(
-      "https://luenote.luen0511.com\n",
+      "https://notes.example.com\n",
     );
     expect(cfg.readConfig(file)).toEqual({
       mode: "remote",
-      origin: "https://luenote.luen0511.com",
+      origin: "https://notes.example.com",
     });
 
     expect(cfg.writeConfig(file, { action: "local" })).toBe("local");
@@ -186,6 +188,8 @@ describe("desktop settings appearance", () => {
     expect(html).toContain('"PingFang SC"');
     expect(html).not.toMatch(/Songti|Noto Serif|--paper|--accent-dark/i);
     expect(html).not.toMatch(/#f4f0e8|#f6f1e7|#285a4b|#1d4338|#e5ecdf/i);
+    expect(html).toContain('placeholder="https://example.com"');
+    expect(html).not.toContain("luenote.luen0511.com");
     expect(main.match(/backgroundColor: "#ffffff"/g)).toHaveLength(2);
     expect(main).toContain("autoHideMenuBar: true");
     expect(main).not.toMatch(/#f4f0e8|#f6f1e7/i);

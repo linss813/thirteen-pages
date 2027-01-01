@@ -22,7 +22,7 @@ function normalizeServerAddress(input) {
   let raw = String(input ?? "").trim();
   if (!raw) {
     throw new DesktopConfigError(
-      "请填写服务器地址，例如 https://luenote.luen0511.com",
+      "请填写服务器地址，例如 https://example.com",
     );
   }
   if (raw.length > 2048) {
