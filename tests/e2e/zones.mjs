@@ -120,6 +120,18 @@ try {
     exact: true,
   });
   await newPrivate.waitFor();
+  await page.evaluate(() => {
+    window.__privateLoadingTexts = [];
+    new MutationObserver(() => {
+      const text = document.querySelector("#room-loading strong")?.textContent;
+      if (text && !window.__privateLoadingTexts.includes(text))
+        window.__privateLoadingTexts.push(text);
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
   assert.equal(
     await page.locator("#dropdown").getByTitle("新建协作文档").count(),
     0,
@@ -138,10 +150,18 @@ try {
   await personal.locator(`.recent-room[data-room="${privateId}"]`).waitFor();
   assert.equal(await personal.locator(".recent-room").count(), 1);
   assert.equal(await collab.locator(".recent-room").count(), 1);
+  const loadingTexts = await page.evaluate(() => window.__privateLoadingTexts);
+  assert(loadingTexts.includes("正在加载文档…"), "private create shows a neutral loading label");
+  assert(!loadingTexts.some((text) => text.includes("协作")), "private create never says it is loading a shared document");
+  const privateBadge = page.locator("#top .member-count.personal-only");
+  await privateBadge.locator("svg").waitFor({ state: "attached" });
   assert.equal(
-    await page.locator("#top .member-count").innerText(),
-    "仅自己可见",
+    (await privateBadge.innerText()).trim(),
+    "",
+    "the private status is an icon instead of taking up room with text",
   );
+  assert.equal(await privateBadge.locator("svg").count(), 1);
+  assert.equal(await privateBadge.getAttribute("title"), "个人文档（仅自己可见）");
 
   // The collaboration zone also creates a shared document directly.
   await collab.locator(".group button").last().click();

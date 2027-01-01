@@ -197,7 +197,7 @@ export const messages: Record<string, [string, string]> = {
     "請選擇 5 MB 以內的圖片",
     "Choose an image up to 5 MB",
   ],
-  "正在加载协作文档…": ["正在載入協作文件…", "Loading shared document…"],
+  "正在加载文档…": ["正在載入文件…", "Loading document…"],
   重命名文档: ["重新命名文件", "Rename document"],
   "此 iframe 无法预览，请使用受支持的视频链接": [
     "此 iframe 無法預覽，請使用支援的影片連結",
@@ -480,7 +480,10 @@ export const messages: Record<string, [string, string]> = {
     "Jump to this person's paragraph",
   ],
   " 人在线": [" 人線上", " online"],
-  仅自己可见: ["僅自己可見", "Only you"],
+  "个人文档（仅自己可见）": [
+    "個人文件（僅自己可見）",
+    "Private document (only visible to you)",
+  ],
   "正在重连…": ["正在重連…", "Reconnecting…"],
   我的协作身份: ["我的協作身份", "My profile"],
   昵称: ["暱稱", "Display name"],

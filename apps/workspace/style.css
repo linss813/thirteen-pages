@@ -2493,6 +2493,14 @@ body.guest-room .shell > aside {
   background: #f0f2f6;
   color: #5c6878;
 }
+.room #top .member-count.personal-only svg {
+  width: 15px;
+  height: 15px;
+  color: currentColor;
+}
+.room #top .member-count.personal-only b:empty {
+  display: none;
+}
 
 /* Phones: one compact header row, with a separate touch-scrollable
    formatting toolbar. Secondary header actions move into 更多. */

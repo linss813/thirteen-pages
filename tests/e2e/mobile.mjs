@@ -104,7 +104,12 @@ try {
   );
   const privateId = await page.evaluate(() => history.state.room);
   await rename(page, "手机私人");
-  await page.locator("#top .member-count").filter({ hasText: "仅自己可见" }).waitFor({ state: "attached" });
+  const privateBadge = page.locator("#top .member-count.personal-only");
+  await privateBadge.locator("svg").waitFor({ state: "attached" });
+  assert.equal((await privateBadge.innerText()).trim(), "");
+  assert.equal(await privateBadge.getAttribute("title"), "个人文档（仅自己可见）");
+  const privateBadgeBox = await privateBadge.boundingBox();
+  assert(privateBadgeBox && privateBadgeBox.width <= 36, "private badge stays icon-sized on a phone");
   await personal.locator(`.recent-room[data-room="${privateId}"]`).waitFor({ state: "attached" });
   docs = (await state(page)).spaces.find((space) => space.owner).docs;
   assert.equal(docs.find((doc) => doc.id === privateId).zone, "personal");

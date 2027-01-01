@@ -3751,7 +3751,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
   loading.id = "room-loading";
   loading.role = "status";
   const loadingText = document.createElement("strong");
-  loadingText.textContent = tr("正在加载协作文档…");
+  loadingText.textContent = tr("正在加载文档…");
   loading.append(loadingText);
   $("#scroll").classList.add("room-pending");
   $("#scroll").append(loading);
@@ -3905,9 +3905,10 @@ async function joinRoom(id: string, signal: AbortSignal) {
         : tr("定位到成员正在编辑的段落");
       row.append(createElement(me ? UserRoundPen : MapPin));
     }
+    const isPrivate = !!(info.owner && info.visibility === "personal");
     state.textContent = provider.synced
-      ? info.owner && info.visibility === "personal"
-        ? tr("仅自己可见")
+      ? isPrivate
+        ? ""
         : people.length + tr(" 人在线")
       : tr("正在重连…");
   }
@@ -3964,7 +3965,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
       if (!api)
         loadingText.textContent = tr("连接失败，正在重试，请检查邀请链接");
     } else if (!api) {
-      loadingText.textContent = tr("正在加载协作文档…");
+      loadingText.textContent = tr("正在加载文档…");
     }
   });
   provider.on("sync", (ready: boolean) => {
@@ -3985,17 +3986,17 @@ async function joinRoom(id: string, signal: AbortSignal) {
     const upload = (file: Blob) => addAsset(doc, "asset:" + createId(), file);
     roomTools = {
       header(top) {
+        const isPrivate = !!(info.owner && info.visibility === "personal");
         const accessMembers = button(
           top,
-          null,
-          tr("在线成员"),
+          isPrivate ? Lock : null,
+          tr(isPrivate ? "个人文档（仅自己可见）" : "在线成员"),
           () => teamOpen(!!team.hidden),
           true,
         );
         accessMembers.append(state);
         accessMembers.className = "member-count";
-        if (info.owner && info.visibility === "personal")
-          accessMembers.classList.add("personal-only");
+        if (isPrivate) accessMembers.classList.add("personal-only");
         const roomTitle = document.createElement("b");
         roomTitle.className = "room-name";
         roomTitle.textContent = name(current);
