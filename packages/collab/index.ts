@@ -56,7 +56,8 @@ export function onlineRoom(
   server: string,
   id: string,
   user: { name: string; color: string },
-  role?: "owner" | "editor" | "viewer",
+  role?: "owner" | "editor" | "viewer" | "commenter",
+  warm?: { socket: WebSocket; messages: MessageEvent[]; timer: number },
 ): {
   doc: Y.Doc;
   provider: WebsocketProvider;
@@ -65,6 +66,27 @@ export function onlineRoom(
 } {
   const doc = new Y.Doc();
   const provider = new WebsocketProvider(server, id, doc, {
+    // Hand the authenticated connection to y-websocket once. Reconnects use a fresh socket.
+    WebSocketPolyfill: warm
+      ? new Proxy(WebSocket, {
+          construct(target, args) {
+            const first = warm;
+            warm = undefined;
+            if (!first) return Reflect.construct(target, args);
+            clearTimeout(first.timer);
+            const ws = first.socket;
+            if (ws.readyState >= 2) return Reflect.construct(target, args);
+            if (ws.readyState === WebSocket.OPEN)
+              queueMicrotask(() => {
+                if (ws.readyState !== WebSocket.OPEN) return;
+                ws.dispatchEvent(new Event("open"));
+                for (const event of first.messages)
+                  ws.onmessage?.call(ws, event);
+              });
+            return ws;
+          },
+        })
+      : WebSocket,
     disableBc: true,
     params: role ? { role } : {},
   });

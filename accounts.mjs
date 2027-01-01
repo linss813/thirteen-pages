@@ -1,0 +1,461 @@
+import { deployment, allowAccount } from "./deployment.mjs";
+import fs from "node:fs";
+import {
+  randomBytes,
+  randomInt,
+  scrypt,
+  timingSafeEqual,
+  createHash,
+} from "node:crypto";
+import { promisify } from "node:util";
+import nodemailer from "nodemailer";
+const derive = promisify(scrypt),
+  token = () => randomBytes(32).toString("hex");
+const digest = (s) => createHash("sha256").update(s).digest("hex");
+const check = (ok, msg = "没有权限") => {
+  if (!ok) throw Error(msg);
+};
+const clean = (v) => (typeof v === "string" ? v.trim() : "");
+const email = (v) => clean(v).toLowerCase();
+const valid = (v) =>
+  /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(v) && v.length <= 254;
+export function accounts(dir, wss, rooms, sendMail) {
+  const config = deployment(process.env);
+  const path = dir + "/accounts.json",
+    admin = dir + "/admin.token";
+  if (!fs.existsSync(admin))
+    fs.writeFileSync(admin, token(), { mode: 0o600, flag: "wx" });
+  const temporary = dir + "/../temporary-smtp.json";
+  const systemMail = () =>
+    db.mail ||
+    (fs.existsSync(temporary)
+      ? JSON.parse(fs.readFileSync(temporary, "utf8"))
+      : null);
+  const db = fs.existsSync(path)
+    ? JSON.parse(fs.readFileSync(path, "utf8"))
+    : { users: {}, spaces: {} };
+  function save() {
+    fs.writeFileSync(path + ".tmp", JSON.stringify(db), { mode: 0o600 });
+    fs.renameSync(path + ".tmp", path);
+  }
+  const sessions = new Map(),
+    codes = new Map(),
+    limits = new Map();
+  const sid = (req) =>
+    req.headers.cookie?.match(
+      /(?:^|; *)ink_session=([a-f0-9]{64})(?:;|$)/,
+    )?.[1];
+  function user(req) {
+    const s = sessions.get(sid(req));
+    return s?.until > Date.now() ? db.users[s.id] : undefined;
+  }
+  function revoke(filter) {
+    for (const [key, s] of sessions) if (filter(s)) sessions.delete(key);
+    for (const ws of wss.clients)
+      if (ws.invalid?.()) {
+        ws.denied = true;
+        ws.close(4003);
+      }
+  }
+  setInterval(() => {
+    revoke((s) => s.until <= Date.now());
+    for (const map of [limits, codes])
+      for (const [k, v] of map) if (v.until <= Date.now()) map.delete(k);
+  }, 30000).unref();
+  function limit(key, n) {
+    let v = limits.get(key);
+    if (!v || v.until < Date.now())
+      limits.set(key, (v = { until: Date.now() + 60000, n: 0 }));
+    check(++v.n <= n, "请求频繁，请稍后再试");
+  }
+  function member(id, u) {
+    const s = db.spaces[id];
+    return u && s?.members?.[u.id];
+  }
+  function view(u) {
+    if (!u) return {};
+    const spaces = Object.values(db.spaces)
+      .filter((s) => member(s.id, u))
+      .map((s) => {
+        const owner = s.creator === u.id;
+        return {
+          id: s.id,
+          name: s.name,
+          owner,
+          ...member(s.id, u),
+          team: Object.keys(s.members).length > 1,
+          custom: !!s.mail,
+          members: owner
+            ? Object.entries(s.members).map(([id, p]) => ({
+                name: db.users[id].name,
+                ...p,
+              }))
+            : [],
+          folders: s.folders || [],
+          docs: Object.entries(rooms.records)
+            .filter(([, r]) => !r.deleted && r.space === s.id)
+            .map(([id, r]) => ({
+              id,
+              title: r.title,
+              folderId: s.locations?.[id],
+              favorite: u.favorites?.includes(id),
+              shared: Object.keys(r.links).length > 0,
+            })),
+        };
+      });
+    return {
+      name: u.name,
+      shareOrigin: config.share,
+      email: u.email,
+      spaces: spaces.sort((a, b) => Number(b.owner) - Number(a.owner)),
+      external: Object.keys(u.links || {}).flatMap((key) => {
+        const entry = rooms.find(key);
+        return entry?.link && !member(entry.room.space, u)
+          ? [{ id: key, title: entry.room.title }]
+          : [];
+      }),
+    };
+  }
+  function remember(u, key) {
+    if (!u.links[key]) {
+      u.links[key] = true;
+      save();
+    }
+  }
+  function newSpace(u, name) {
+    check(name && name.length <= 60, "请填写空间名称");
+    const id = token();
+    db.spaces[id] = {
+      id,
+      name,
+      creator: u.id,
+      members: { [u.id]: { edit: true, manage: true } },
+    };
+    return id;
+  }
+  const find = (name) =>
+    Object.values(db.users).find(
+      (u) => u.email === email(name) || u.name.toLowerCase() === email(name),
+    );
+  async function mail(config, to, subject, text) {
+    check(config, "尚未配置发件邮箱");
+    const { host, port, login, password, from } = config;
+    const message = { from, to, subject, text };
+    if (sendMail) return sendMail(message);
+    const transport = nodemailer.createTransport({
+      host,
+      port,
+      secure: port === 465,
+      name: config.name,
+      requireTLS: config.requireTLS !== false,
+      auth: { user: login, pass: password },
+      connectionTimeout: 8000,
+      socketTimeout: 15000,
+    });
+    await transport.sendMail(message).catch(() => {
+      throw Error("邮件发送失败，请检查 SMTP 设置");
+    });
+  }
+  async function handle(req, res) {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Type", "application/json");
+    try {
+      const origin = req.headers.origin;
+      check(allowAccount(req, config), "请通过 HTTPS 或本机地址登录");
+      let raw = "";
+      req.setEncoding("utf8");
+      for await (const chunk of req) {
+        raw += chunk;
+        check(raw.length <= 8192, "请求过大");
+      }
+      const b = JSON.parse(raw),
+        a = b.action;
+      let u = user(req),
+        selected;
+      const address = email(b.email),
+        pass = typeof b.password === "string" ? b.password : "",
+        name = clean(b.name);
+      const s = /^[a-f0-9]{64}$/.test(b.space) ? db.spaces[b.space] : null;
+      function login(account, room, admin = false) {
+        if (!room) u = account;
+        const key = token();
+        sessions.delete(sid(req));
+        sessions.set(key, {
+          id: u?.id,
+          manager: room ? account.id : null,
+          admin,
+          room,
+          until: Date.now() + 86400000,
+        });
+        res.setHeader(
+          "Set-Cookie",
+          "ink_session=" +
+            key +
+            "; Path=/collab; HttpOnly; SameSite=Lax; Max-Age=86400" +
+            (origin.startsWith("https:") ? "; Secure" : ""),
+        );
+        revoke(() => false);
+      }
+      if (a !== "state") limit("total", 120);
+      if (a === "register") limit("registrations", 20);
+      if (a === "register" || a === "reset") {
+        check(pass.length >= 10 && pass.length <= 256, "密码需为 10–256 位");
+        const salt = token(),
+          hash = (await derive(pass, salt, 64)).toString("hex");
+        if (a === "register") {
+          check(
+            valid(address) && /^[\p{L}\p{N}_.-]{2,32}$/u.test(name),
+            "请填写有效邮箱和 2–32 位账号",
+          );
+          check(!find(address) && !find(name), "账号或邮箱已使用");
+          const id = token();
+          db.users[id] = { id, name, email: address, salt, hash, links: {} };
+          selected = newSpace(db.users[id], name + " 的空间");
+          save();
+          login(db.users[id]);
+        } else {
+          const key = digest(clean(b.token)),
+            ticket = codes.get(key);
+          check(
+            ticket?.kind === "reset" && ticket.until > Date.now(),
+            "链接无效或已过期",
+          );
+          const account = db.users[ticket.id];
+          Object.assign(account, { salt, hash });
+          save();
+          for (const [k, t] of codes) if (t.id === ticket.id) codes.delete(k);
+          revoke((s) => s.id === ticket.id || s.manager === ticket.id);
+          login(account);
+        }
+      } else if (a === "login") {
+        limit("login" + email(name), 10);
+        const account = find(name),
+          hash = await derive(pass, account?.salt || token(), 64);
+        check(
+          account && timingSafeEqual(hash, Buffer.from(account.hash, "hex")),
+          "账号或密码错误",
+        );
+        login(account);
+      } else if (a === "logout") {
+        revoke((v) => v === sessions.get(sid(req)));
+        u = null;
+        res.setHeader(
+          "Set-Cookie",
+          "ink_session=; Path=/collab; HttpOnly; SameSite=Lax; Max-Age=0",
+        );
+      } else if (a === "forgot") {
+        check(valid(address), "请填写邮箱");
+        limit("mail" + address, 2);
+        const account = find(address);
+        check(
+          systemMail() ||
+            (account &&
+              Object.values(db.spaces).some(
+                (s) => s.creator === account.id && s.mail,
+              )),
+          "尚未配置系统发件邮箱",
+        );
+        if (account) {
+          const key = token(),
+            config =
+              Object.values(db.spaces).find(
+                (s) => s.creator === account.id && s.mail,
+              )?.mail || systemMail();
+          codes.set(digest(key), {
+            id: account.id,
+            kind: "reset",
+            until: Date.now() + 900000,
+          });
+          await mail(
+            config,
+            address,
+            "十三页 · 重置密码",
+            "15 分钟内打开以下链接重置密码\n" +
+              (process.env.INK_PUBLIC_URL || origin) +
+              "/#reset=" +
+              key,
+          );
+        }
+      } else if (a === "token") {
+        const entry = rooms.find(b.room);
+        check(entry && entry.room.owner === b.token, "管理密钥与房间不匹配");
+        login({}, entry.id, true);
+      } else if (a === "code" || a === "recover") {
+        const entry = rooms.find(b.room),
+          account = find(address);
+        check(
+          entry &&
+            account &&
+            account.email === address &&
+            member(entry.room.space, account)?.manage,
+          "该邮箱不是文档管理者邮箱",
+        );
+        const key = "manager" + account.id + entry.id;
+        if (a === "code") {
+          limit("mail" + address, 2);
+          const code = String(randomInt(100000, 1000000));
+          codes.set(key, {
+            id: account.id,
+            hash: digest(code),
+            until: Date.now() + 300000,
+            tries: 0,
+          });
+          await mail(
+            db.spaces[entry.room.space].mail || systemMail(),
+            address,
+            "十三页 · 管理验证",
+            "管理验证码 " + code + "，5 分钟内有效。",
+          );
+        } else {
+          const t = codes.get(key);
+          check(
+            t &&
+              t.until > Date.now() &&
+              ++t.tries <= 5 &&
+              t.hash === digest(clean(b.code)),
+            "验证码错误或已失效",
+          );
+          codes.delete(key);
+          login(account, entry.id);
+        }
+      } else if (a !== "state") {
+        check(u, "请先登录");
+        if (a === "space") selected = newSpace(u, name);
+        else if (a === "deleteDoc") {
+          const room = typeof b.doc === "string" && rooms.records[b.doc];
+          check(
+            s &&
+              member(s.id, u)?.manage &&
+              room &&
+              room.space === s.id &&
+              !room.deleted,
+          );
+          room.deleted = Date.now();
+          room.links = {};
+          rooms.save();
+          if (s.locations) delete s.locations[b.doc];
+          for (const ws of wss.clients)
+            if (ws.roomId === b.doc) {
+              ws.denied = true;
+              ws.close(4003, "document removed");
+            }
+        } else if (a === "folder" || a === "move" || a === "favorite") {
+          const rights = s && member(s.id, u);
+          check(rights);
+          const folders = (s.folders ??= []);
+          const folder = folders.find((f) => f.id === b.folder);
+          const locations = (s.locations ??= {});
+          if (a === "folder") {
+            check(rights.edit || rights.manage);
+            if (b.remove) {
+              check(folder);
+              s.folders = folders.filter((f) => f !== folder);
+              for (const key in locations)
+                if (locations[key] === folder.id) delete locations[key];
+            } else {
+              check(name && name.length <= 80, "请输入文件夹名称");
+              check(
+                !folders.some((f) => f !== folder && f.title === name),
+                "已存在同名文件夹",
+              );
+              if (b.folder) {
+                check(folder);
+                folder.title = name;
+              } else {
+                check(folders.length < 500);
+                folders.push({ id: token(), title: name });
+              }
+            }
+          } else {
+            check(
+              typeof b.doc === "string" && rooms.records[b.doc]?.space === s.id,
+            );
+            if (a === "favorite") {
+              const ids = new Set(u.favorites);
+              if (b.enabled === true) ids.add(b.doc);
+              else ids.delete(b.doc);
+              u.favorites = [...ids];
+            } else {
+              check(rights.edit || rights.manage);
+              if (b.folder) {
+                check(folder);
+                locations[b.doc] = folder.id;
+              } else delete locations[b.doc];
+            }
+          }
+        } else if (a === "member") {
+          check(s && s.creator === u.id);
+          const target = find(name);
+          check(
+            target &&
+              target.name.toLowerCase() === name.toLowerCase() &&
+              target !== u,
+            "请输入其他已注册账号",
+          );
+          if (b.remove) delete s.members[target.id];
+          else
+            s.members[target.id] = {
+              edit: b.edit === true,
+              manage: b.manage === true,
+            };
+        } else if (a === "mail") {
+          check(
+            b.global
+              ? clean(b.admin) === fs.readFileSync(admin, "utf8").trim()
+              : s && s.creator === u.id,
+          );
+          const target = b.global ? db : s;
+          if (b.clear) delete target.mail;
+          else {
+            const host = clean(b.host).toLowerCase(),
+              port = Number(b.port);
+            check(
+              valid(address) &&
+                name &&
+                pass &&
+                [465, 587].includes(port) &&
+                /^[a-z0-9.-]+\.[a-z]+$/.test(host),
+              "请检查 SMTP 参数",
+            );
+            check(
+              b.global ||
+                host === systemMail()?.host ||
+                process.env.INK_SMTP_HOSTS?.split(",").includes(host),
+              "请管理员将 SMTP 域名加入 INK_SMTP_HOSTS",
+            );
+            target.mail = {
+              host,
+              port,
+              from: address,
+              login: name,
+              password: pass,
+            };
+          }
+        } else if (a === "bind") {
+          check(s && s.creator === u.id);
+          const r = rooms.find(b.room)?.room;
+          check(
+            r && !r.space && !r.creator && r.owner === b.token,
+            "仅能凭管理令牌接管未绑定的旧文档",
+          );
+          r.space = s.id;
+          rooms.save();
+        } else throw Error("未知操作");
+        save();
+        revoke(() => false);
+      }
+      res.end(JSON.stringify({ ...view(u), selected }));
+    } catch (e) {
+      res.writeHead(400).end(JSON.stringify({ error: e.message }));
+    }
+  }
+  function recovered(req, id, space) {
+    const s = sessions.get(sid(req));
+    return (
+      s?.room === id &&
+      s.until > Date.now() &&
+      (s.admin || member(space, db.users[s.manager])?.manage)
+    );
+  }
+  return { user, handle, member, view, remember, recovered };
+}

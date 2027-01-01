@@ -61,7 +61,9 @@ export const builtin: Plugin[] = [
         a.rel = "noopener noreferrer";
         let u = new URL(p.url);
         a.textContent = p.title || u.hostname;
-        sub.textContent = p.description || u.hostname + u.pathname + u.search;
+        sub.textContent = p.description || u.pathname + u.search + u.hash;
+        if (!p.description && sub.textContent === "/") sub.textContent = p.url;
+        if (a.textContent === sub.textContent) sub.textContent = "";
         a.append(sub);
         dom.append(a);
         if (!p.title && api.resolveLink) {
@@ -104,6 +106,14 @@ export const builtin: Plugin[] = [
 ];
 export function schemaFor(plugins: Plugin[], api: any) {
   const specs: any = { ...defaultBlockSpecs, codeBlock: codeSpec() };
+  const image = specs.image;
+  specs.image = {
+    ...image,
+    config: {
+      ...image.config,
+      propSchema: { ...image.config.propSchema, framed: { default: false } },
+    },
+  };
   for (const p of plugins) {
     if (!/^[a-zA-Z][\w]*$/.test(p.type) || p.type in specs)
       throw Error(tr("重复或非法插件类型 ") + p.type);

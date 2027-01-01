@@ -332,6 +332,21 @@ export const embeds: Plugin[] = Object.entries(formats).map(
           if (link) {
             head.textContent = link.title;
             head.append(link, edit);
+            if (content.querySelector("iframe")) {
+              const hint = document.createElement("button");
+              hint.type = "button";
+              hint.textContent = tr("平台音量") + " ⓘ";
+              hint.title = tr("请通过系统或浏览器调节此播放器音量");
+              const tip = document.createElement("small");
+              tip.hidden = true;
+              tip.textContent = hint.title;
+              hint.onclick = () => {
+                tip.hidden = !tip.hidden;
+                hint.ariaExpanded = String(!tip.hidden);
+              };
+              head.insertBefore(hint, link);
+              head.append(tip);
+            }
           }
           const audio = content.querySelector("audio");
           if (audio) {

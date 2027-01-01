@@ -7,50 +7,112 @@ export function accessControl(dir, wss) {
   const records = fs.existsSync(file)
     ? JSON.parse(fs.readFileSync(file, "utf8"))
     : {};
+  const invitations = new Map();
+  function indexInvitations() {
+    invitations.clear();
+    for (const [id, room] of Object.entries(records))
+      for (const key of Object.keys(room.links)) invitations.set(key, id);
+  }
+  indexInvitations();
   function save() {
+    indexInvitations();
     fs.writeFileSync(file + ".tmp", JSON.stringify(records), { mode: 0o600 });
     fs.renameSync(file + ".tmp", file);
   }
-  function create(id, legacy = false) {
+  function create(id, legacy = false, space, title, creator) {
     const owner = token(),
       edit = legacy ? id : token();
     records[id] = {
       owner,
-      links: {
-        [edit]: {
-          role: "editor",
-          label: legacy ? "原编辑链接" : "默认编辑链接",
-        },
-      },
+      creator,
+      space,
+      title,
+      links: space
+        ? {}
+        : {
+            [edit]: {
+              role: "editor",
+              label: legacy ? "原编辑链接" : "默认编辑链接",
+            },
+          },
     };
     save();
-    return { id, owner, edit };
+    return { id, edit: space ? undefined : edit };
   }
   for (const id of fs.readdirSync(dir))
     if (valid(id) && !records[id]) create(id, true);
-  function resolve(key) {
+
+  let accounts;
+  function find(key) {
     if (!valid(key)) return;
-    for (const [id, room] of Object.entries(records)) {
-      if (room.owner === key) return { id, role: "owner" };
-      if (room.links[key]) return { id, role: room.links[key].role };
-    }
+    if (records[key])
+      return { id: key, room: records[key], link: records[key].links[key] };
+    const id = invitations.get(key);
+    if (id) return { id, room: records[id], link: records[id].links[key] };
+  }
+  function resolve(key, req) {
+    const entry = find(key);
+    if (!entry) return;
+    const { room, id, link } = entry,
+      u = accounts.user(req),
+      m = accounts.member(room.space, u);
+    const localOwner =
+      room.creator && key === id && room.creator === browserKey(req);
+    const manage =
+      localOwner || m?.manage || accounts.recovered(req, id, room.space);
+    if (room.deleted) return;
+    if (!u && !manage && (link?.login ?? Boolean(room.space))) return;
+    if (!link && !m && !manage) return;
+    const role = localOwner
+      ? "owner"
+      : m
+        ? m.edit
+          ? manage
+            ? "owner"
+            : "editor"
+          : "viewer"
+        : (u || room.creator || link?.login === false) && link
+          ? link.role
+          : "viewer";
+    return {
+      id,
+      role,
+      manage: !!manage,
+      space: m ? room.space : undefined,
+      exportable:
+        !!manage ||
+        !!m ||
+        (!!(u || room.creator || link?.login === false) &&
+          !!link &&
+          link.exportable !== false),
+    };
   }
   function manage(req, res) {
     res.setHeader("Cache-Control", "no-store");
     const key = req.headers["x-room-key"],
-      access = resolve(key);
-    if (!access) return res.writeHead(403).end();
+      access = resolve(key, req);
+    if (!access)
+      return res
+        .writeHead(
+          (find(key)?.link?.login ?? find(key)?.room.space) &&
+            !accounts.user(req)
+            ? 401
+            : 403,
+        )
+        .end();
     const { id, role } = access;
     const links = records[id].links;
     const action = req.headers["x-room-action"];
     if (action) {
-      if (role !== "owner") return res.writeHead(403).end();
+      if (!access.manage) return res.writeHead(403).end();
       const target = req.headers["x-link"],
         next = req.headers["x-role"];
       if (action === "remove" && valid(target) && links[target])
         delete links[target];
+      else if (action === "export" && valid(target) && links[target])
+        links[target].exportable = req.headers["x-export"] === "1";
       else if (
-        ["viewer", "editor"].includes(next) &&
+        ["viewer", "commenter", "editor"].includes(next) &&
         action === "create" &&
         Object.keys(links).length < 100
       ) {
@@ -67,10 +129,14 @@ export function accessControl(dir, wss) {
         action === "change" &&
         valid(target) &&
         links[target] &&
-        ["viewer", "editor"].includes(next)
-      )
+        ["viewer", "commenter", "editor"].includes(next)
+      ) {
         links[target].role = next;
-      else return res.writeHead(400).end();
+        if (["0", "1"].includes(req.headers["x-login"]))
+          links[target].login = req.headers["x-login"] === "1";
+        if (["0", "1"].includes(req.headers["x-export"]))
+          links[target].exportable = req.headers["x-export"] === "1";
+      } else return res.writeHead(400).end();
       save();
       for (const ws of wss.clients)
         if (ws.invitation === target && target) {
@@ -78,14 +144,37 @@ export function accessControl(dir, wss) {
           ws.close(4003, "permission changed");
         }
     }
+    const u = accounts.user(req);
+    if (u && !access.space && links[key]) accounts.remember(u, key);
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify({
-        id: role === "owner" ? id : undefined,
+        id,
+        local: !!records[id].creator,
+        manage: access.manage,
+        space: access.space,
+        account: accounts.view(u),
         role,
-        links: role === "owner" ? links : undefined,
+        exportable: access.exportable !== false,
+        links: access.manage ? links : undefined,
       }),
     );
   }
-  return { create, resolve, manage };
+  return {
+    create,
+    resolve,
+    manage,
+    records,
+    find,
+    save,
+    connect(a) {
+      accounts = a;
+    },
+  };
+}
+
+export function browserKey(req) {
+  return req.headers.cookie?.match(
+    /(?:^|; *)ink_browser=([a-f0-9]{48})(?:;|$)/,
+  )?.[1];
 }

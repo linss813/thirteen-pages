@@ -197,6 +197,50 @@ export function codeSpec() {
           sqlFormat(head, pre, e, b.id, view.contentDOM);
         head.append(copy);
         pre.before(head);
+        const scroll = document.createElement("input");
+        scroll.type = "range";
+        scroll.className = "ink-code-scroll";
+        scroll.min = "0";
+        scroll.hidden = true;
+        scroll.ariaLabel = tr("横向滚动代码");
+        scroll.contentEditable = "false";
+        const update = () => {
+          const max = pre.scrollWidth - pre.clientWidth;
+          scroll.style.setProperty(
+            "--thumb",
+            Math.max(8, (100 * pre.clientWidth) / pre.scrollWidth) + "%",
+          );
+          scroll.hidden = max < 2;
+          scroll.max = String(Math.max(0, max));
+          scroll.value = String(pre.scrollLeft);
+        };
+        // Keep slider attribute updates outside ProseMirror's mutation observer.
+        const holder = document.createElement("span");
+        holder.className = "scroll-holder";
+        holder.contentEditable = "false";
+        pre.after(holder);
+        const shadow = holder.attachShadow({ mode: "open" });
+        const style = document.createElement("style");
+        style.textContent =
+          "input{appearance:none;width:100%;margin:0;display:block;height:6px;border-radius:6px;cursor:ew-resize;background:#8997ad33}input[hidden]{display:none}input::-webkit-slider-thumb{appearance:none;width:var(--thumb);height:6px;border-radius:5px;background:#98a7c1}input::-moz-range-thumb{width:var(--thumb);height:6px;border:none;border-radius:5px;background:#98a7c1}";
+        shadow.append(style, scroll);
+        pre.onscroll = update;
+        pre.parentElement.onpointerenter = update;
+        pre.parentElement.onfocusin = update;
+        scroll.oninput = () => {
+          pre.scrollLeft = Number(scroll.value);
+        };
+        for (const event of ["pointerdown", "mousedown", "click", "keydown"])
+          scroll.addEventListener(event, (e) => e.stopPropagation());
+        const observer = new ResizeObserver(update);
+        observer.observe(pre);
+        if (pre.firstElementChild) observer.observe(pre.firstElementChild);
+        const destroy = view.destroy;
+        view.destroy = () => {
+          observer.disconnect();
+          destroy?.call(view);
+        };
+
         for (const name of ["pointerdown", "mousedown", "click", "keydown"])
           head.addEventListener(name, (ev) => ev.stopPropagation());
         return view;

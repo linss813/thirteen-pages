@@ -131,6 +131,32 @@ export function createEditor(host: HTMLElement | ShadowRoot, o: Options = {}) {
       if (data.files.length) return defaultPasteHandler();
       if (e.getTextCursorPosition().block.type === "codeBlock")
         return defaultPasteHandler({ plainTextAsMarkdown: false });
+      // Preserve a copied card even when clipboard text concatenates both labels.
+      if (h && /ink-card|data-content-type="linkCard"/.test(h)) {
+        const template = document.createElement("template");
+        template.innerHTML = h;
+        const card = template.content.querySelector(
+          '.ink-card a[href], [data-content-type="linkCard"] a[href]',
+        );
+        const url = card?.getAttribute("href");
+        if (
+          card &&
+          url &&
+          valid(url, false) &&
+          template.content.textContent?.trim() === card.textContent?.trim()
+        ) {
+          const props = {
+            url,
+            title: card.firstChild?.textContent || "",
+            description: card.querySelector("div")?.textContent || "",
+          };
+          const b = e.getTextCursorPosition().block;
+          if (b.type === "paragraph" && !b.content.length)
+            e.updateBlock(b, { type: "linkCard", props });
+          else e.insertBlocks([{ type: "linkCard", props }], b, "after");
+          return true;
+        }
+      }
       if (valid(t, false) && !/[\s]/.test(t)) {
         if (e.getSelectedText()) e.createLink(t);
         else {

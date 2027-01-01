@@ -27,6 +27,7 @@ export function proxyListener(server, port) {
         return socket.destroy();
       socket.removeListener("data", read);
       socket.setTimeout(0);
+      socket.inkProxy = true;
       socket.inkCountry = geo.lookup(source)?.country;
       socket.pause();
       if (buffer.length > end + 2) socket.unshift(buffer.subarray(end + 2));

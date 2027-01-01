@@ -20,6 +20,9 @@ export function inlineComments(
   readonly: () => boolean,
   notify: (s: string) => void,
   signal: AbortSignal,
+  post?: (
+    item: Message & { thread?: string; block?: string; quote?: string },
+  ) => Promise<boolean>,
 ) {
   const host = editor.closest<HTMLElement>("#edit")!;
   const pins = document.createElement("div");
@@ -182,7 +185,8 @@ export function inlineComments(
             return notify(tr("请先发送当前回复"));
           comments.set(key, { ...item, done: true });
         };
-        actions.append(reply, done);
+        actions.append(reply);
+        if (!post) actions.append(done);
       }
       list.append(card);
     }
@@ -194,16 +198,25 @@ export function inlineComments(
     submit.disabled = !input.value.trim();
   }
   input.oninput = () => (submit.disabled = !input.value.trim());
-  form.onsubmit = (ev) => {
+  form.onsubmit = async (ev) => {
     ev.preventDefault();
     if (!active || readonly() || !input.value.trim()) return;
     if (!node(active)) return notify(tr("原段落已删除"));
     const msg = { body: input.value.trim(), name: user.name, time: Date.now() };
     const target = parent;
-    input.value = parent = "";
-    if (target) replies.set(createId(), { ...msg, thread: target });
+    if (post) {
+      submit.disabled = true;
+      input.disabled = true;
+      const ok = await post(
+        target ? { ...msg, thread: target } : { ...msg, block: active, quote },
+      );
+      input.disabled = false;
+      submit.disabled = false;
+      if (!ok) return;
+    } else if (target) replies.set(createId(), { ...msg, thread: target });
     else
       comments.set(createId(), { ...msg, block: active, quote, done: false });
+    input.value = parent = "";
     if (target) collapsed.delete(target);
     render();
     input.focus({ preventScroll: true });

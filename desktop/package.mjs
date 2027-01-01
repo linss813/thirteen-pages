@@ -39,7 +39,7 @@ for (const arch of Object.keys(hashes)) {
   )
     throw Error("Invalid archive " + archive);
   const mac = arch.startsWith("darwin");
-  const folder = "ThirteenPages-0.1-" + arch;
+  const folder = "ThirteenPages-0.2-" + arch;
   const dir = path.resolve("dist/desktop", folder);
   if (fs.existsSync(path.join(dir, "ThirteenPagesData")))
     throw Error("Move user data out of build directory first");
@@ -53,8 +53,8 @@ for (const arch of Object.keys(hashes)) {
       CFBundleName: "Thirteen Pages",
       CFBundleDisplayName: "十三页",
       CFBundleIdentifier: "com.linss813.thirteenpages",
-      CFBundleShortVersionString: "0.1.0",
-      CFBundleVersion: "1",
+      CFBundleShortVersionString: "0.2.0",
+      CFBundleVersion: "2",
     }))
       run("plutil", [
         "-replace",
@@ -72,17 +72,25 @@ for (const arch of Object.keys(hashes)) {
     dest + "/package.json",
     JSON.stringify({
       name: "thirteen-pages",
-      version: "0.1.0",
+      version: "0.2.0",
       main: "main.cjs",
     }),
   );
-  for (const file of ["desktop/main.cjs", "server.mjs", "access.mjs"])
+  for (const file of [
+    "desktop/main.cjs",
+    "server.mjs",
+    "access.mjs",
+    "accounts.mjs",
+    "deployment.mjs",
+  ])
     fs.copyFileSync(file, dest + "/" + path.basename(file));
   fs.writeFileSync(
     dest + "/region.mjs",
     'export const pageRegion=()=>"",proxyListener=()=>{};',
   );
-  fs.cpSync("dist/site", dest + "/site", { recursive: true });
+  fs.cpSync(process.env.INK_BUILD_SITE || "dist/site", dest + "/site", {
+    recursive: true,
+  });
   const seen = new Set();
   function include(name, base) {
     if (seen.has(name)) return;
@@ -96,7 +104,8 @@ for (const arch of Object.keys(hashes)) {
     for (const dep of Object.keys(meta.dependencies || {}))
       include(dep, path.dirname(path.dirname(src)));
   }
-  for (const dep of ["yjs", "y-websocket", "ws", "sirv"]) include(dep, ".");
+  for (const dep of ["yjs", "y-websocket", "ws", "sirv", "nodemailer"])
+    include(dep, ".");
   fs.copyFileSync("README.md", dir + "/README.md");
   if (mac) run("codesign", ["--force", "--deep", "--sign", "-", app]);
   const zip = path.resolve("dist/release", folder + ".zip");

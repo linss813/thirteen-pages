@@ -167,6 +167,8 @@ export function importBundle(data: Uint8Array) {
       (!/^image\/(png|jpeg|gif|webp|avif)$/.test(type) && !audioType.test(type))
     )
       throw Error(tr("图片资源异常"));
+    if (audioType.test(type) && bytes.length > 10 * 1024 * 1024)
+      throw Error(tr("请选择 10 MB 以内的音频文件"));
     resources.set(id, new Blob([new Uint8Array(bytes)], { type }));
   }
   return { doc, resources };

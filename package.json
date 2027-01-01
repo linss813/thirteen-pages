@@ -1,7 +1,7 @@
 {
   "name": "inkleaf",
   "type": "module",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "scripts": {
     "dev": "vite",
     "serve": "node server.mjs",
@@ -17,6 +17,8 @@
     "geoip-country": "^5.0.202612300343",
     "idb-keyval": "^6.3.0",
     "lucide": "^1.96.0",
+    "nodemailer": "^11.4.1",
+    "opencc-js": "^1.4.2",
     "papaparse": "^5.7.2",
     "prosemirror-tables": "1.8.5",
     "shiki": "^4.8.3",

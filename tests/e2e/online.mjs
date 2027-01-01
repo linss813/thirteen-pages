@@ -13,10 +13,31 @@ for (const p of [a, b]) {
   });
 }
 try {
-  await a.goto(process.env.URL || "http://127.0.0.1:18141");
+  for (const page of [a, b]) {
+    await page.addInitScript(
+      () => window === top && localStorage.setItem("ink-language", "zh-CN"),
+    );
+    await page.goto(process.env.URL || "http://127.0.0.1:18141");
+    await page.evaluate(async () => {
+      const name = "online" + Date.now();
+      const r = await fetch("/collab/account", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "register",
+          name,
+          email: name + "@example.org",
+          password: "test-only-account",
+        }),
+      });
+      if (!r.ok) throw Error("registration failed");
+    });
+    await page.evaluate(() => sessionStorage.setItem("explicit-local", "1"));
+    await page.reload();
+    await page.locator(".bn-editor").waitFor();
+  }
   await a.getByTitle("多人协作").click();
   await a.getByText("创建协作副本").click();
-  const url = await a.locator(".ink-modal input").inputValue();
+  const url = await a.locator(".ink-modal input[readonly]").inputValue();
   await a.getByText("进入协作").click();
   await b.goto(url);
   await a.getByText("2 人在线").waitFor();
@@ -49,7 +70,7 @@ try {
   await paragraph.click();
   const bounds = await paragraph.evaluate((node) => {
     const text = node.firstChild;
-    const start = text.textContent.indexOf("河口湖");
+    const start = text.textContent.indexOf("十三页");
     const range = document.createRange();
     range.setStart(text, start);
     range.setEnd(text, start + 3);
@@ -75,7 +96,7 @@ try {
   await a.waitForFunction(
     () =>
       document.activeElement?.ariaLabel === "正文评论内容" &&
-      document.querySelector(".note-pop form div").textContent === "河口湖",
+      document.querySelector(".note-pop form div").textContent === "十三页",
   );
   await a.locator("aside").waitFor({ state: "hidden" });
   await a.getByLabel("正文评论内容").fill("一起确认这段");
@@ -85,7 +106,7 @@ try {
   await b.getByTitle("查看段落评论").click();
   await b
     .locator(".note-list blockquote")
-    .filter({ hasText: /^河口湖$/ })
+    .filter({ hasText: /^十三页$/ })
     .waitFor();
   await b.locator(".note-list").getByText("回复", { exact: true }).click();
   await b.getByLabel("正文评论内容").fill("已确认");
@@ -111,8 +132,7 @@ try {
   console.log("inline discussion ok");
   await a.getByTitle("预览", { exact: true }).click();
   await a.getByTitle("编辑", { exact: true }).click();
-  await a.locator('#top [title="更多"]').click();
-  await a.getByText("显示常驻工具栏").click();
+
   await a.locator("#dock .ink-bar").waitFor();
   await a.locator('#top [title="更多"]').click();
   await a
@@ -131,6 +151,7 @@ try {
       "base64",
     ),
   });
+  await a.locator(".crop-preview").getByText("应用", { exact: true }).click();
   await b.waitForFunction(
     () => document.querySelector("#cover img")?.naturalWidth === 1,
   );

@@ -5,5 +5,44 @@
     content="width=device-width,initial-scale=1"
   /><link rel="icon" href="data:," /><title>十三页 · 本地工作区</title>
   <div id="root"></div>
+  <script>
+    // Start link validation while the editor bundle is downloading.
+    {
+      const key = /^#room=([a-f0-9]{48})$/.exec(location.hash)?.[1];
+      if (key)
+        window.earlyAccess = {
+          key,
+          result: fetch("/collab/access", {
+            method: "POST",
+            headers: { "X-Room-Key": key },
+          })
+            .then(async (r) => {
+              if (
+                r.ok &&
+                location.hash === "#room=" + key &&
+                window.earlyAccess?.key === key
+              ) {
+                const { role } = await r.clone().json();
+                if (window.earlyAccess?.key === key) {
+                  const socket = new WebSocket(
+                    location.origin.replace(/^http/, "ws") +
+                      "/collab/" +
+                      key +
+                      "?role=" +
+                      role,
+                  );
+                  socket.binaryType = "arraybuffer";
+                  const messages = [];
+                  socket.onmessage = (e) => messages.push(e);
+                  const timer = setTimeout(() => socket.close(), 30000);
+                  window.earlyAccess.warm = { socket, messages, timer };
+                }
+              }
+              return r;
+            })
+            .catch(() => null),
+        };
+    }
+  </script>
   <script type="module" src="/apps/workspace/main.ts"></script>
 </html>

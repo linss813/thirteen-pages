@@ -1,5 +1,24 @@
+import {
+  restoreWorkspace,
+  locationFor,
+  migrate,
+  pickFolder,
+  reconnect,
+  syncFolder,
+} from "./directory";
+import { migrateSamples, space as spaceId } from "../../packages/storage";
+import { markdown, dropped, type Entry } from "./imports";
+import { crop, prepare } from "./pictures";
 import { documentHTML } from "./export-html";
-import { tr, languages, locale, preference } from "../../packages/i18n";
+import { findBar } from "./find";
+import { translateArticle } from "./translate";
+import {
+  changeLanguage,
+  tr,
+  languages,
+  locale,
+  preference,
+} from "../../packages/i18n";
 import { inlineComments } from "./comments";
 import { createId } from "../../packages/core/id";
 import { createRoot } from "react-dom/client";
@@ -17,6 +36,7 @@ import {
   SquarePen,
   Plus,
   ChevronsLeft,
+  Cloud,
   CloudCheck,
   Star,
   Ellipsis,
@@ -54,13 +74,23 @@ import {
   list,
   remove,
   put,
+  putImported,
   read,
   uploadAudio,
   uploadImage,
 } from "../../packages/storage";
-import { fresh, seeds } from "./seed";
+import { fresh, guide as makeGuide } from "./seed";
 import { landscape } from "./cover";
 import "./style.css";
+const accountEnabled =
+  window.isSecureContext ||
+  document.documentElement.dataset.lan === location.origin;
+const invitation = (id: string) =>
+  (account.shareOrigin ||
+    document.documentElement.dataset.share ||
+    location.origin) +
+  "/#room=" +
+  id;
 const logo =
   '<svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#346ee8"/><path fill="#fff" d="M6 9q6-1 9 2v14q-3-3-9-2zm11 2q4-3 9-2v14q-5-1-9 2z"/><path stroke="#346ee8" stroke-width="1.4" d="m20 15 4-1m-4 5 4-1"/></svg>';
 const shell = `<aside><header><button id="workspace-brand" type="button">${logo}<strong>${tr("十三页")}</strong></button><span></span><div id="collapse"></div></header>
@@ -107,7 +137,7 @@ let docs: Doc[] = [],
   current: Doc,
   api: ReturnType<typeof createEditor>,
   readonly = false,
-  pinned = localStorage.getItem("ink-pinned") === "1",
+  pinned = true,
   wide = false;
 let serial = Promise.resolve(),
   saveTimer: any,
@@ -128,6 +158,7 @@ function flush() {
         copy = { ...d, revision: rev + 1 };
       try {
         await put(copy, rev);
+        await saveToFolder();
         d.revision = rev + 1;
         if (current === d && !dirty) status(tr("已保存"));
       } catch (err: any) {
@@ -192,11 +223,16 @@ function menu(anchor: HTMLElement | DOMRect, items: any[][]) {
   }
 }
 function toggle() {
+  if (document.body.classList.contains("link-reader") && innerWidth > 760) {
+    document.body.classList.remove("closed");
+    document.body.classList.toggle("reader-expanded");
+    return;
+  }
   document.body.classList.toggle(innerWidth <= 760 ? "opened" : "closed");
 }
 const collapsed = new Set<string>();
 type WorkspaceFolder = { id: string; title: string };
-const folderKey = "ink-workspace-folders";
+const folderKey = "ink-workspace-folders" + spaceId;
 function readFolders(): WorkspaceFolder[] {
   try {
     return JSON.parse(localStorage.getItem(folderKey) || "[]");
@@ -204,13 +240,29 @@ function readFolders(): WorkspaceFolder[] {
     return [];
   }
 }
+async function saveToFolder() {
+  try {
+    await syncFolder();
+    document.body.classList.remove("folder-offline");
+  } catch {
+    document.body.classList.add("folder-offline");
+    notify(tr("已保存在浏览器，请在工作区重新授权文件夹"));
+  }
+}
 function saveFolders(folders: WorkspaceFolder[]) {
   localStorage.setItem(folderKey, JSON.stringify(folders));
+  void saveToFolder();
 }
 window.addEventListener("storage", (event) => {
-  if (event.key === folderKey && current) draw();
+  if (
+    current &&
+    (event.key === folderKey ||
+      event.key?.startsWith(spaceId + "joined:") ||
+      event.key?.startsWith(spaceId + "star:joined:"))
+  )
+    draw();
 });
-function folderName(existing?: WorkspaceFolder) {
+function folderName(existing?: WorkspaceFolder, space?: Space) {
   const dlg = folderDialog(existing ? tr("重命名文件夹") : tr("新建文件夹"));
   const form = document.createElement("form");
   const input = document.createElement("input");
@@ -230,7 +282,7 @@ function folderName(existing?: WorkspaceFolder) {
   submit.onclick = null;
   button(form, null, tr("取消"), () => dlg.close());
   dlg.append(form);
-  form.onsubmit = (event) => {
+  form.onsubmit = async (event) => {
     event.preventDefault();
     const title = input.value.trim();
     if (!title) {
@@ -241,9 +293,20 @@ function folderName(existing?: WorkspaceFolder) {
       dlg.close();
       return;
     }
-    const folders = readFolders();
+    const folders = space?.folders || readFolders();
     if (folders.some((folder) => folder.title === title)) {
       error.textContent = tr("已存在同名文件夹");
+      return;
+    }
+    if (space) {
+      submit.disabled = true;
+      try {
+        await organize(space, "folder", { name: title, folder: existing?.id });
+        dlg.close();
+      } catch (e: any) {
+        error.textContent = e.message;
+        submit.disabled = false;
+      }
       return;
     }
     saveFolders(
@@ -298,6 +361,7 @@ async function relocate(doc: Doc, folderId?: string) {
     throw Error(tr("该文件夹已删除"));
   const revision = doc.revision || 0;
   await put({ ...doc, folderId, revision: revision + 1 }, revision);
+  await saveToFolder();
   doc.folderId = folderId;
   doc.revision = revision + 1;
   if (folderId) collapsed.delete(folderId);
@@ -362,8 +426,35 @@ function drawDocument(parent: HTMLElement, d: Doc) {
   );
 }
 function draw() {
+  document.body.classList.toggle("empty-online", onlineSelected && !roomActive);
   const box = $("#docs");
   box.replaceChildren();
+  const localButton =
+    document.querySelector<HTMLButtonElement>("footer .local");
+  if (localButton) {
+    const label =
+      onlineSelected && cloud
+        ? cloud.name
+        : localButton.dataset.localName || tr("本地工作区");
+    localButton
+      .querySelector("svg")
+      ?.replaceWith(
+        createElement(
+          onlineSelected && cloud ? (cloud.team ? Users : Cloud) : HardDrive,
+        ),
+      );
+    localButton.querySelector("span")!.textContent = label;
+    localButton.title = localButton.ariaLabel = label;
+  }
+  document.body.classList.toggle(
+    "guest-room",
+    roomActive && !account.name && !localManager,
+  );
+  if (roomActive && !account.name && !localManager) return;
+  if (onlineSelected && cloud) {
+    cloudList(box);
+    return;
+  }
   const folders = readFolders();
   const known = new Set(folders.map((folder) => folder.id));
   for (const [fav, label] of [
@@ -482,13 +573,14 @@ function draw() {
       }
     for (const d of arr) drawDocument(section, d);
   }
-  const recent = Object.keys(localStorage).filter((k) =>
-    /^joined:[a-f0-9]{48}$/.test(k),
-  );
+  const recent = Object.keys(localStorage)
+    .filter((k) => k.startsWith(spaceId))
+    .map((k) => k.slice(spaceId.length))
+    .filter((k) => /^joined:[a-f0-9]{48}$/.test(k));
   recent.sort(
     (a, b) =>
-      Number(!!localStorage.getItem("star:" + b)) -
-      Number(!!localStorage.getItem("star:" + a)),
+      Number(!!localStorage.getItem(spaceId + "star:" + b)) -
+      Number(!!localStorage.getItem(spaceId + "star:" + a)),
   );
   if (recent.length) {
     const group = document.createElement("div");
@@ -513,8 +605,8 @@ function draw() {
         box.append(row);
         button(
           row,
-          localStorage.getItem("star:" + k) ? Star : Users,
-          localStorage.getItem(k) || tr("无标题"),
+          localStorage.getItem(spaceId + "star:" + k) ? Star : Users,
+          localStorage.getItem(spaceId + k) || tr("无标题"),
           async () => {
             if (activeRoom !== k.slice(7) || !api) await switchView(k.slice(7));
           },
@@ -525,16 +617,16 @@ function draw() {
           tr("管理记录"),
           () =>
             menu(row, [
-              ...(localStorage.getItem("owner:" + k.slice(7))
+              ...(localStorage.getItem(spaceId + "owner:" + k.slice(7))
                 ? [
                     [
                       Settings2,
                       tr("管理权限"),
                       async () => {
                         const key = localStorage.getItem(
-                          "owner:" + k.slice(7),
+                          spaceId + "owner:" + k.slice(7),
                         )!;
-                        manage(key, await access(key));
+                        restoreOwner(k.slice(7));
                       },
                     ],
                   ]
@@ -543,8 +635,8 @@ function draw() {
                 Trash2,
                 tr("移除本机记录"),
                 () => {
-                  localStorage.removeItem(k);
-                  localStorage.removeItem("star:" + k);
+                  localStorage.removeItem(spaceId + k);
+                  localStorage.removeItem(spaceId + "star:" + k);
                   draw();
                 },
               ],
@@ -586,6 +678,7 @@ function actions(d: Doc): any[][] {
             revision: (d.revision || 0) + 1,
           };
           await put(edited, d.revision);
+          await saveToFolder();
           Object.assign(d, edited);
         }
         draw();
@@ -605,6 +698,7 @@ function actions(d: Doc): any[][] {
           return;
         await flush();
         await remove(d.documentId);
+        await saveToFolder();
         docs = docs.filter((x) => x !== d);
         if (current === d) {
           if (docs.length) await open(docs[0]);
@@ -627,34 +721,154 @@ let roomTools:
       copy: () => Promise<void>;
     }
   | undefined;
+let translatedEditor: ReturnType<typeof createEditor> | undefined;
+function clearTools() {
+  document
+    .querySelector<HTMLButtonElement>(".article-translation button:last-child")
+    ?.click();
+  document
+    .querySelector<HTMLButtonElement>(".article-find button:last-child")
+    ?.click();
+}
+window.addEventListener(
+  "keydown",
+  (ev) => {
+    if (
+      (ev.metaKey || ev.ctrlKey) &&
+      ev.key.toLowerCase() === "f" &&
+      !ev.isComposing &&
+      api &&
+      !panel.isOpen() &&
+      !document.body.classList.contains("empty-online")
+    ) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      findBar((translatedEditor || api).editor, readonly || !!translatedEditor);
+    }
+  },
+  true,
+);
+function articleTranslation() {
+  clearTools();
+  const original = api,
+    reader = roomTools?.read || read;
+  const source = { ...current, blocks: api.getJSON().blocks };
+  translateArticle(
+    source,
+    (copy) => {
+      const host = document.createElement("div");
+      host.className = "translated-content";
+      const heading = document.createElement("h1");
+      heading.textContent = copy.title || tr("无标题");
+      host.append(heading);
+      $("#edit").before(host);
+      const preview = document.createElement("div");
+      host.append(preview);
+      translatedEditor = createEditor(preview, {
+        defaultValue: copy,
+        readOnly: true,
+        resolveAsset: async (key) => {
+          if (!key.startsWith("asset:")) return key;
+          const data = await reader(key);
+          if (!data) return "";
+          const url = URL.createObjectURL(data);
+          urls.push(url);
+          return url;
+        },
+      });
+      document.body.classList.add("translated");
+      return () => {
+        document
+          .querySelector<HTMLButtonElement>(".article-find button:last-child")
+          ?.click();
+        translatedEditor?.destroy();
+        translatedEditor = undefined;
+        host.remove();
+        document.body.classList.remove("translated");
+      };
+    },
+    exportable
+      ? async (copy) => {
+          if (api !== original) return;
+          const d = {
+            ...copy,
+            documentId: createId(),
+            title: (copy.title || tr("无标题")) + " · " + tr("译文"),
+            favorite: false,
+            revision: 1,
+          };
+          if (onlineSelected && cloud?.edit) {
+            const space = cloud.id;
+            const y = blocksToYDoc(api.editor, d.blocks, "document");
+            y.getText("title").insert(0, d.title);
+            y.getMap("meta").set("emoji", d.emoji || "📄");
+            y.getMap("meta").set("cover", d.cover || false);
+            for (const key of check(d)) {
+              const blob = await reader(key);
+              if (!blob) throw Error(tr("图片缺失"));
+              await addAsset(y, key, blob);
+            }
+            const res = await fetch("/collab", {
+              method: "POST",
+              headers: {
+                "X-Space": space,
+                "Content-Type": "application/octet-stream",
+              },
+              body: new Uint8Array(encodeStateAsUpdate(y)),
+            });
+            y.destroy();
+            if (!res.ok) throw Error(tr("操作失败，请稍后重试"));
+            await switchView((await res.json()).id);
+          } else {
+            const map = new Map<string, string>();
+            if (roomActive)
+              for (const key of check(d)) {
+                const blob = await reader(key);
+                if (!blob) throw Error(tr("图片缺失"));
+                map.set(
+                  key,
+                  await (audioType.test(blob.type) ? uploadAudio : uploadImage)(
+                    blob,
+                  ),
+                );
+              }
+            await create(
+              JSON.parse(
+                JSON.stringify(d, (k, v) =>
+                  ["url", "source"].includes(k) ? map.get(v) || v : v,
+                ),
+              ),
+            );
+          }
+        }
+      : undefined,
+  );
+}
 function renameFromHeader() {
   if (!current || readonly || viewer) return;
-  const target = current;
-  const dlg = folderDialog(tr("重命名文档"));
-  const form = document.createElement("form");
+  const trigger = $("#top .header-rename");
   const field = document.createElement("input");
-  field.className = "ink-field";
+  field.className = "inline-rename";
   field.ariaLabel = tr("文档标题");
-  field.value = current.title;
   field.placeholder = tr("无标题");
-  const save = document.createElement("button");
-  save.type = "submit";
-  save.textContent = tr("保存");
-  const actions = document.createElement("div");
-  actions.className = "ink-actions";
-  button(actions, null, tr("取消"), () => dlg.close());
-  actions.append(save);
-  form.append(field, actions);
-  dlg.append(form);
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    if (current !== target || readonly || viewer) return dlg.close();
-    const title = $(".title textarea") as HTMLTextAreaElement;
-    title.value = field.value.trim();
+  const title = $(".title textarea") as HTMLTextAreaElement;
+  field.value = title.value;
+  trigger.hidden = true;
+  trigger.after(field);
+  field.oninput = () => {
+    title.value = field.value;
     title.dispatchEvent(new Event("input", { bubbles: true }));
-    dlg.close();
   };
-  dlg.show();
+  field.onkeydown = (ev) => {
+    if (!ev.isComposing && ["Enter", "Escape"].includes(ev.key)) {
+      ev.preventDefault();
+      field.blur();
+    }
+  };
+  field.onblur = () => {
+    field.remove();
+    trigger.hidden = false;
+  };
   field.select();
 }
 function appendHeaderTitle(top: HTMLElement, title: HTMLElement) {
@@ -663,13 +877,45 @@ function appendHeaderTitle(top: HTMLElement, title: HTMLElement) {
   trigger.className = "header-rename";
   trigger.append(title, createElement(Pencil));
 }
+function languageControl(parent: HTMLElement, compact = false) {
+  const languageButton = button(
+    parent,
+    Languages,
+    tr("语言"),
+    () => {
+      menu(
+        languageButton,
+        Object.entries({ auto: tr("自动"), ...languages }).map(
+          ([value, label]) => [
+            preference === value ? Check : null,
+            label,
+            async () => {
+              if (value === preference) return;
+              changeLanguage(value);
+              draw();
+              topbar();
+            },
+          ],
+        ),
+      );
+    },
+    compact,
+  );
+  return languageButton;
+}
 function topbar() {
   if (!current) return;
-  $("#dock").hidden = readonly;
+  const dock = $("#dock");
+  dock.hidden = readonly;
   $("main").classList.toggle("preview", readonly);
   const t = $("#top");
   t.replaceChildren();
-  button(t, PanelLeft, tr("切换侧栏"), toggle, true);
+  if (roomTools && !account.name && !localManager) languageControl(t, true);
+  else button(t, PanelLeft, tr("切换侧栏"), toggle, true);
+  if (roomTools && !account.name) {
+    button(t, ArrowLeft, tr("返回工作区"), () => switchView(""), true);
+    button(t, null, tr("登录"), () => accountDialog());
+  }
   if (roomTools) roomTools.header(t);
   else {
     const folder = button(
@@ -718,6 +964,7 @@ function topbar() {
       },
       true,
     );
+  t.querySelector(".spacer")?.append(dock);
   t.append(outlineButton);
   const ex = button(t, Download, tr("导出"), () =>
     menu(ex, [
@@ -729,31 +976,19 @@ function topbar() {
     ]),
   );
   ex.className = "export";
+  if (!exportable) ex.remove();
   const more = button(
     t,
     Ellipsis,
     tr("更多"),
     () =>
       menu(more, [
+        [Languages, tr("翻译文章"), articleTranslation],
         ...(viewer
           ? []
           : [
               [Undo2, tr("撤销"), () => !readonly && api.undo()],
               [Redo2, tr("重做"), () => !readonly && api.redo()],
-              [
-                Type,
-                pinned ? tr("隐藏常驻工具栏") : tr("显示常驻工具栏"),
-                () => {
-                  pinned = !pinned;
-                  localStorage.setItem("ink-pinned", pinned ? "1" : "0");
-                  const bar = $("main .ink-bar");
-                  bar.classList.toggle("pinned", pinned);
-                  bar.hidden = !pinned;
-                  bar.style.left = bar.style.top = "";
-                  if (pinned) $("#dock").append(bar);
-                  else $("#edit .ink").append(bar);
-                },
-              ],
             ]),
         [
           Columns2,
@@ -773,7 +1008,9 @@ function topbar() {
               ],
             ]),
         ...(roomTools
-          ? [[Download, tr("保存为本地副本"), roomTools.copy]]
+          ? exportable
+            ? [[Download, tr("保存为本地副本"), roomTools.copy]]
+            : []
           : actions(current)),
       ]),
     true,
@@ -829,10 +1066,9 @@ function chooseCover() {
     }
     dlg.close();
   };
-  async function load(url: string, file?: File) {
+  async function load(url: string) {
     try {
-      if (!file && !valid(url, false))
-        throw Error(tr("仅支持 HTTP 或 HTTPS 图片地址"));
+      if (!valid(url, false)) throw Error(tr("仅支持 HTTP 或 HTTPS 图片地址"));
       msg.textContent = tr("正在载入…");
       const img = new Image();
       img.referrerPolicy = "no-referrer";
@@ -840,12 +1076,10 @@ function chooseCover() {
       await img.decode();
       if (!form.isConnected || !dlg.isOpen()) return;
       apply({
-        url: file ? await (roomTools?.upload ?? uploadImage)(file) : url,
+        url,
       });
     } catch {
       msg.textContent = tr("无法加载图片，请检查图片格式或链接。");
-    } finally {
-      if (file) URL.revokeObjectURL(url);
     }
   }
   form.onsubmit = (ev) => {
@@ -856,10 +1090,23 @@ function chooseCover() {
   button(row, Upload, tr("上传图片"), () => {
     const f = document.createElement("input");
     f.type = "file";
-    f.accept = "image/png,image/jpeg,image/webp,image/gif,image/avif";
+    f.accept = "image/*,.avif,.jfif,.heic,.bmp,.tif,.tiff";
     f.onchange = () => {
       const file = f.files?.[0];
-      if (file) load(URL.createObjectURL(file), file);
+      if (file)
+        crop(
+          file,
+          false,
+          $("#edit").clientWidth /
+            (innerWidth <= 760
+              ? 130
+              : Math.min(201, Math.max(145, innerWidth * 0.15))),
+        )
+          .then(async (blob) => {
+            if (blob)
+              apply({ url: await (roomTools?.upload ?? uploadImage)(blob) });
+          })
+          .catch((e) => (msg.textContent = e.message));
     };
     f.click();
   });
@@ -870,6 +1117,8 @@ function chooseCover() {
 }
 let urls: string[] = [];
 async function open(d: Doc) {
+  clearTools();
+  onlineSelected = false;
   if (roomActive) {
     await switchView("", true, d);
     return;
@@ -880,7 +1129,7 @@ async function open(d: Doc) {
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls = [];
   current = d;
-  localStorage.setItem("last", d.documentId);
+  localStorage.setItem("last" + spaceId, d.documentId);
   document.body.classList.remove("opened");
   draw();
   topbar();
@@ -930,7 +1179,7 @@ async function open(d: Doc) {
     defaultValue: d,
     readOnly: readonly,
     toolbar: pinned,
-    uploadImage,
+    uploadImage: async (f) => uploadImage(await readyImage(f)),
     uploadAudio,
     resolveAsset: async (u) => {
       if (!u.startsWith("asset:")) return u;
@@ -974,6 +1223,7 @@ function create(d: Doc) {
       : undefined;
     if (!reusable) {
       await put(d);
+      await saveToFolder();
       docs.unshift(d);
     }
     readonly = false;
@@ -989,9 +1239,57 @@ function search() {
   dlg.innerHTML = `<input placeholder="${tr("搜索文档标题或内容…")}" aria-label="${tr("搜索文档")}"><section></section>`;
   const q = dlg.querySelector("input")!,
     results = dlg.querySelector("section")!;
+  let pending = 0,
+    controller: AbortController | undefined;
   function filter() {
+    clearTimeout(pending);
+    controller?.abort();
     results.replaceChildren();
     const query = q.value.trim().toLowerCase();
+    if (onlineSelected && cloud) {
+      const space = cloud;
+      const show = (items: (CloudDoc & { snippet?: string })[]) => {
+        results.replaceChildren();
+        for (const item of items) {
+          const b = button(
+            results,
+            FileText,
+            item.title || tr("无标题"),
+            () => {
+              dlg.close();
+              void switchView(item.id);
+            },
+          );
+          if (item.snippet) {
+            const el = document.createElement("small");
+            el.textContent = item.snippet;
+            b.querySelector("span")!.append(el);
+          }
+        }
+        if (!items.length) results.textContent = tr("没有匹配的文档");
+      };
+      if (!query) return show([...space.docs, ...(account.external || [])]);
+      const request = (controller = new AbortController());
+      pending = window.setTimeout(async () => {
+        try {
+          const res = await fetch("/collab/search", {
+            method: "POST",
+            signal: request.signal,
+            headers: {
+              "X-Space": space.id,
+              "X-Query": encodeURIComponent(query.slice(0, 256)),
+            },
+          });
+          if (!res.ok) throw Error();
+          const items = await res.json();
+          if (!request.signal.aborted) show(items);
+        } catch {
+          if (!request.signal.aborted)
+            results.textContent = tr("操作失败，请稍后重试");
+        }
+      }, 160);
+      return;
+    }
     function text(v: any): string {
       if (typeof v === "string") return v;
       if (Array.isArray(v)) return v.map(text).join("");
@@ -1100,51 +1398,140 @@ async function download(ext: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
-function load() {
+function load(folder = false) {
   const f = document.createElement("input");
   f.type = "file";
-  f.accept = ".md,.json,.zip,.txt";
-  f.onchange = async () => {
-    try {
-      const file = f.files![0];
-      let d: Doc;
-      if (file.name.endsWith(".zip")) {
-        const { doc, resources } = importBundle(
-          new Uint8Array(await file.arrayBuffer()),
-        );
-        d = doc;
-        const map = new Map<string, string>();
-        for (const [id, b] of resources)
-          map.set(
-            id,
-            await (audioType.test(b.type) ? uploadAudio : uploadImage)(b),
-          );
-        d = JSON.parse(JSON.stringify(d, (_, v) => map.get(v) || v));
-      } else if (file.name.endsWith(".json")) d = JSON.parse(await file.text());
-      else
-        d = fresh(
-          file.name.replace(/\.\w+$/, ""),
-          "📄",
-          api.editor.tryParseMarkdownToBlocks(await file.text()),
-        );
-      check(d);
-      const test = createEditor(document.createElement("div"), {
-        defaultValue: d,
-      });
-      d = test.getJSON();
-      test.destroy();
-      await create({
-        ...d,
-        documentId: createId(),
-        folderId: undefined,
-        revision: 0,
-      });
-    } catch (err: any) {
-      notify(tr("无法导入 · ") + err.message);
-    }
-  };
+  f.multiple = true;
+  if (folder) f.webkitdirectory = true;
+  else f.accept = ".md,.markdown,.mdown,.json,.zip,.txt,image/*";
+  f.onchange = () =>
+    importFiles(
+      Array.from(f.files || [], (file) => ({
+        file,
+        path: file.webkitRelativePath || file.name,
+      })),
+    );
   f.click();
 }
+let importing = false;
+async function importFiles(entries: Entry[]) {
+  if (!entries.length || importing || !api) return;
+  importing = true;
+  try {
+    const file = entries[0].file;
+    if (entries.length === 1 && /\.workspace\.zip$/i.test(file.name)) {
+      if (roomActive) await switchView("");
+      await flush();
+      const key = await restoreWorkspace(file);
+      localStorage.setItem("ink-active-space", key);
+      history.replaceState({}, "", location.pathname);
+      location.reload();
+      return;
+    }
+    if (entries.length > 1 || !/[.](json|txt)$/i.test(file.name)) {
+      const result = await markdown(entries, api.editor);
+      if (result) {
+        await flush();
+        const folders = readFolders();
+        let folder = folders.find(
+          (f) =>
+            f.title === tr("导入文档") ||
+            ["导入文档", "匯入文件", "Imported documents"].includes(f.title),
+        );
+        if (!folder) {
+          folder = {
+            id: createId(),
+            title: locale === "en" ? "Imported documents" : tr("导入文档"),
+          };
+          saveFolders([...folders, folder]);
+        }
+        collapsed.delete(folder.id);
+        for (const doc of result.docs) {
+          doc.folderId = folder.id;
+          check(doc);
+        }
+        await putImported(result.docs);
+        await saveToFolder();
+        docs.unshift(...result.docs);
+        await open(result.docs[0]);
+        draw();
+        notify(
+          tr("已导入") +
+            " " +
+            result.docs.length +
+            (result.missing.size
+              ? " · " + tr("图片缺失") + " " + result.missing.size
+              : ""),
+        );
+        return;
+      }
+    }
+    let d: Doc;
+    if (/\.zip$/i.test(file.name)) {
+      const { doc, resources } = importBundle(
+        new Uint8Array(await file.arrayBuffer()),
+      );
+      d = doc;
+      const map = new Map<string, string>();
+      for (const [id, b] of resources)
+        map.set(
+          id,
+          await (audioType.test(b.type) ? uploadAudio : uploadImage)(b),
+        );
+      d = JSON.parse(JSON.stringify(d, (_, v) => map.get(v) || v));
+    } else if (/\.json$/i.test(file.name)) d = JSON.parse(await file.text());
+    else
+      d = fresh(
+        file.name.replace(/\.\w+$/, ""),
+        "📄",
+        api.editor.tryParseMarkdownToBlocks(await file.text()),
+      );
+    check(d);
+    const test = createEditor(document.createElement("div"), {
+      defaultValue: d,
+    });
+    d = test.getJSON();
+    test.destroy();
+    await create({
+      ...d,
+      documentId: createId(),
+      folderId: undefined,
+      revision: 0,
+    });
+  } catch (e: any) {
+    notify(tr("无法导入 · ") + e.message);
+    draw();
+  } finally {
+    importing = false;
+  }
+}
+window.addEventListener(
+  "dragover",
+  (ev) => {
+    if (ev.dataTransfer?.types.includes("Files")) ev.preventDefault();
+  },
+  true,
+);
+window.addEventListener(
+  "drop",
+  (ev) => {
+    const data = ev.dataTransfer;
+    if (!data?.types.includes("Files")) return;
+    if (
+      !Array.from(data.files).some((f) =>
+        /\.(md|markdown|mdown|zip)$/i.test(f.name),
+      ) &&
+      !Array.from(data.items).some((i) => i.webkitGetAsEntry?.()?.isDirectory)
+    )
+      return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    dropped(data)
+      .then(importFiles)
+      .catch((e) => notify(e.message));
+  },
+  true,
+);
 import { modal } from "../../packages/ui/modal";
 import "../../packages/ui/modal.css";
 let panel: ReturnType<typeof modal>;
@@ -1165,19 +1552,41 @@ function ask(title: string, message: string, action: string) {
     dlg.show();
   });
 }
-type Role = "owner" | "editor" | "viewer";
+type Role = "owner" | "editor" | "viewer" | "commenter";
 type Access = {
+  local?: boolean;
+  account: Account;
+  space?: string;
+  manage?: boolean;
+  exportable?: boolean;
   role: Role;
   id?: string;
-  links?: Record<string, { role: Role; label: string }>;
+  links?: Record<
+    string,
+    { login?: boolean; role: Role; label: string; exportable?: boolean }
+  >;
 };
-const roles = { owner: tr("所有者"), editor: tr("可编辑"), viewer: tr("只读") };
+const roles = {
+  get commenter() {
+    return tr("可评论");
+  },
+  get owner() {
+    return tr("所有者");
+  },
+  get editor() {
+    return tr("可编辑");
+  },
+  get viewer() {
+    return tr("只读");
+  },
+};
 async function access(
   key: string,
   action = "",
   link = "",
   role = "",
   label = "",
+  login?: boolean,
 ): Promise<Access> {
   const res = await fetch("/collab/access", {
     method: "POST",
@@ -1187,34 +1596,611 @@ async function access(
       "X-Link": link,
       "X-Role": role,
       "X-Label": encodeURIComponent(label),
+      "X-Login": login === undefined ? "" : login ? "1" : "0",
+      "X-Export": action === "export" || action === "change" ? label : "",
     },
   });
+  return readAccess(res);
+}
+function readAccess(res: Response): Promise<Access> {
   if (!res.ok)
     throw Error(
-      res.status === 403
-        ? tr("邀请已撤销或没有访问权限")
-        : tr("操作失败，请稍后重试"),
+      res.status === 401
+        ? tr("请先登录后查看文档")
+        : res.status === 403
+          ? tr("邀请已撤销或没有访问权限")
+          : tr("操作失败，请稍后重试"),
     );
   return res.json();
 }
+type CloudDoc = {
+  folderId?: string;
+  favorite?: boolean;
+  id: string;
+  title: string;
+  shared?: boolean;
+};
+type Space = {
+  id: string;
+  name: string;
+  owner: boolean;
+  edit: boolean;
+  manage: boolean;
+  team: boolean;
+  custom: boolean;
+  members: { name: string; edit: boolean; manage: boolean }[];
+  folders: WorkspaceFolder[];
+  docs: CloudDoc[];
+};
+type Account = {
+  shareOrigin?: string;
+  name?: string;
+  email?: string;
+  spaces?: Space[];
+  external?: CloudDoc[];
+  selected?: string;
+};
+let onlineSelected = false,
+  localManager = false;
+let account: Account = {},
+  cloud: Space | undefined,
+  accountButton: HTMLButtonElement;
+async function requestAccount(
+  action: string,
+  data: object = {},
+): Promise<Account> {
+  if (!accountEnabled) throw Error(tr("请通过 HTTPS 或本机地址登录"));
+  const response = await fetch("/collab/account", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, ...data }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(tr(result.error));
+  return result;
+}
+function identify(
+  value: Account,
+  space = value.selected || sessionStorage.getItem("cloud"),
+) {
+  account = value;
+  cloud = value.spaces?.find((s) => s.id === space) || value.spaces?.[0];
+  if (cloud) sessionStorage.setItem("cloud", cloud.id);
+  if (accountButton) {
+    accountButton.title = accountButton.ariaLabel = value.name || tr("登录");
+    accountButton.querySelector("span")!.textContent = value.name || tr("登录");
+  }
+  draw();
+}
+async function chooseOnline(space: Space) {
+  sessionStorage.removeItem("explicit-local");
+  onlineSelected = true;
+  identify(account, space.id);
+  panel.close();
+  const first = space.docs[0];
+  if (first) return switchView(first.id);
+  if (roomActive) await switchView("");
+  onlineSelected = true;
+  draw();
+  if (space.edit) {
+    const dlg = folderDialog(space.name);
+    button(dlg, Plus, tr("新建在线文档"), createOnline);
+    button(dlg, Users, tr("账号与空间"), () => accountDialog());
+    dlg.show();
+  } else notify(tr("当前空间没有创建权限"));
+}
+async function createOnline() {
+  if (!api || !cloud) return;
+  const doc = blocksToYDoc(api.editor, [{ type: "paragraph" }], "document");
+  const bytes = new Uint8Array(encodeStateAsUpdate(doc));
+  doc.destroy();
+  const response = await fetch("/collab", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-Space": cloud.id,
+    },
+    body: bytes,
+  });
+  if (!response.ok) throw Error(tr("当前空间没有创建权限"));
+  await switchView((await response.json()).id);
+}
+async function organize(space: Space, action: string, fields: object) {
+  const result = await requestAccount(action, { space: space.id, ...fields });
+  if (cloud?.id === space.id) identify(result, space.id);
+}
+function cloudList(box: HTMLElement) {
+  if (!cloud) return;
+  const space = cloud;
+  const editable = space.edit || space.manage;
+  let draggedCloud: CloudDoc | undefined;
+  function target(el: HTMLElement, folder?: string) {
+    el.ondragover = (ev) => {
+      if (!draggedCloud) return;
+      ev.stopPropagation();
+      if (draggedCloud.folderId === folder) return;
+      ev.preventDefault();
+      ev.dataTransfer!.dropEffect = "move";
+      el.classList.add("folder-drop");
+    };
+    el.ondragleave = (ev) => {
+      if (!el.contains(ev.relatedTarget as Node | null))
+        el.classList.remove("folder-drop");
+    };
+    el.ondrop = (ev) => {
+      if (!draggedCloud) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      el.classList.remove("folder-drop");
+      const doc = draggedCloud.id;
+      draggedCloud = undefined;
+      collapsed.delete(space.id + ":" + folder);
+      void organize(space, "move", { doc, folder }).catch((e) =>
+        notify(e.message),
+      );
+    };
+  }
+  target(box);
+  const folders = space.folders || [];
+  function group(
+    parent: HTMLElement,
+    key: string,
+    label: string,
+    folder = false,
+  ) {
+    const id = space.id + ":" + key;
+    const head = document.createElement("div");
+    head.className = folder ? "folder-row" : "group";
+    parent.append(head);
+    const expanded = !collapsed.has(id);
+    const toggle = button(
+      head,
+      expanded ? ChevronDown : ChevronRight,
+      label,
+      () => {
+        if (expanded) collapsed.add(id);
+        else collapsed.delete(id);
+        draw();
+      },
+    );
+    toggle.ariaExpanded = String(expanded);
+    if (folder) toggle.querySelector("span")?.before(createElement(Folder));
+    return { head, expanded };
+  }
+  function rows(parent: HTMLElement, items: CloudDoc[], external = false) {
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className =
+        "recent-room" +
+        (external ? " external" : "") +
+        (item.id === activeRoom || item.id === activeMemberDoc
+          ? " selected"
+          : "");
+      row.dataset.room = item.id;
+      if (editable && !external && !item.shared) {
+        row.draggable = true;
+        row.ondragstart = (ev) => {
+          draggedCloud = item;
+          ev.dataTransfer!.effectAllowed = "move";
+          ev.dataTransfer!.setData("application/x-ink-doc", item.id);
+        };
+        row.ondragend = () => {
+          draggedCloud = undefined;
+          box
+            .querySelectorAll(".folder-drop")
+            .forEach((el) => el.classList.remove("folder-drop"));
+        };
+      }
+      button(
+        row,
+        external || item.shared ? Users : FileText,
+        item.title || tr("无标题"),
+        () => switchView(item.id),
+      );
+      if (external) {
+        const tag = document.createElement("small");
+        tag.textContent = tr("外部");
+        row.append(tag);
+      } else {
+        const more = button(
+          row,
+          Ellipsis,
+          tr("文档操作"),
+          () =>
+            menu(more, [
+              [
+                Star,
+                tr(item.favorite ? "取消收藏" : "添加收藏"),
+                async () => {
+                  await organize(space, "favorite", {
+                    doc: item.id,
+                    enabled: !item.favorite,
+                  });
+                  topbar();
+                },
+              ],
+              ...(space.manage
+                ? [
+                    [
+                      Trash2,
+                      tr("删除文档"),
+                      async () => {
+                        if (
+                          !(await ask(
+                            tr("删除文档"),
+                            tr("确定删除「") +
+                              (item.title || tr("无标题")) +
+                              tr("」？删除后无法恢复。"),
+                            tr("确认删除"),
+                          ))
+                        )
+                          return;
+                        const selected =
+                          item.id === activeMemberDoc || item.id === activeRoom;
+                        await organize(space, "deleteDoc", { doc: item.id });
+                        if (selected && cloud?.id === space.id)
+                          await chooseOnline(cloud);
+                      },
+                    ],
+                  ]
+                : []),
+              ...(editable && !item.shared && folders.length
+                ? [
+                    [
+                      Folder,
+                      tr("移动到文件夹"),
+                      () => {
+                        const dlg = folderDialog(tr("移动到文件夹"));
+                        const choices = document.createElement("section");
+                        choices.className = "folder-choices";
+                        dlg.append(choices);
+                        for (const f of [
+                          { id: undefined, title: tr("我的文档（根目录）") },
+                          ...folders,
+                        ]) {
+                          const move = button(
+                            choices,
+                            Folder,
+                            f.title,
+                            async () => {
+                              collapsed.delete(space.id + ":" + f.id);
+                              await organize(space, "move", {
+                                doc: item.id,
+                                folder: f.id,
+                              });
+                              dlg.close();
+                            },
+                          );
+                          move.disabled = f.id === item.folderId;
+                        }
+                        dlg.show();
+                      },
+                    ],
+                  ]
+                : []),
+            ]),
+          true,
+        );
+      }
+      parent.append(row);
+    }
+  }
+  const favorites = space.docs.filter((d) => d.favorite);
+  if (favorites.length && group(box, "favorites", tr("收藏夹")).expanded)
+    rows(box, favorites);
+  const root = group(box, "docs", tr("我的文档"));
+  if (editable) {
+    const add = button(
+      root.head,
+      Plus,
+      tr("新建"),
+      () =>
+        menu(add, [
+          ...(space.edit ? [[SquarePen, tr("新建文档"), createOnline]] : []),
+          [FolderPlus, tr("新建文件夹"), () => folderName(undefined, space)],
+        ]),
+      true,
+    );
+    add.ariaHasPopup = "menu";
+  }
+  if (root.expanded) {
+    const personal = space.docs.filter((d) => !d.shared);
+    for (const f of folders) {
+      const wrap = document.createElement("div");
+      wrap.className = "folder-group";
+      box.append(wrap);
+      const section = group(wrap, f.id, f.title, true);
+      target(wrap, f.id);
+      if (editable) {
+        const more = button(
+          section.head,
+          Ellipsis,
+          tr("文件夹操作"),
+          () =>
+            menu(more, [
+              [Pencil, tr("重命名文件夹"), () => folderName(f, space)],
+              [
+                Trash2,
+                tr("删除文件夹"),
+                async () => {
+                  if (
+                    await ask(
+                      tr("删除文件夹"),
+                      tr("文件夹内的文档将回到根目录。"),
+                      tr("删除"),
+                    )
+                  )
+                    await organize(space, "folder", {
+                      folder: f.id,
+                      remove: true,
+                    });
+                },
+              ],
+            ]),
+          true,
+        );
+      }
+      if (section.expanded) {
+        const children = document.createElement("div");
+        children.className = "folder-documents";
+        wrap.append(children);
+        rows(
+          children,
+          personal.filter((d) => d.folderId === f.id),
+        );
+      }
+    }
+    rows(
+      box,
+      personal.filter((d) => !folders.some((f) => f.id === d.folderId)),
+    );
+  }
+  const shared = space.docs.filter((d) => d.shared);
+  if (
+    (shared.length || account.external?.length) &&
+    group(box, "shared", tr("协作文档")).expanded
+  ) {
+    rows(box, shared);
+    rows(box, account.external || [], true);
+  }
+}
+function field(parent: HTMLElement, label: string, type = "text", value = "") {
+  const input = document.createElement("input");
+  input.placeholder = input.ariaLabel = tr(label);
+  input.type = type;
+  input.value = value;
+  parent.append(input);
+  return input;
+}
+function accountDialog(mode = account.name ? "account" : "login", token = "") {
+  if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
+  const labels: Record<string, string> = {
+    login: "登录",
+    register: "注册",
+    forgot: "忘记密码",
+    reset: "重置密码",
+    account: "账号与空间",
+    mail: "空间发件邮箱",
+    global: "系统发件邮箱",
+    members: "空间成员",
+  };
+  const dlg = folderDialog(tr(labels[mode]));
+  const form = document.createElement("form");
+  form.className = "account-form";
+  dlg.append(form);
+  function action(title: string, fn: () => any, primary = false) {
+    const b = button(form, null, tr(title), fn);
+    if (primary) {
+      b.className = "primary";
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        b.click();
+      };
+    }
+    return b;
+  }
+  const go = (key: string) => action(labels[key], () => accountDialog(key));
+  const s = cloud;
+  if (mode === "account" && s) {
+    const email = document.createElement("small");
+    email.textContent = account.name + " · " + account.email;
+    form.append(email);
+    const grid = document.createElement("div");
+    grid.className = "account-grid";
+    form.append(grid);
+    for (const space of account.spaces!) {
+      const choice = button(grid, space.team ? Users : Cloud, space.name, () =>
+        chooseOnline(space),
+      );
+      choice.ariaPressed = String(s === space);
+      const note = document.createElement("small");
+      note.textContent = tr(space.owner ? "我创建的" : "我加入的");
+      choice.append(note);
+    }
+    const line = document.createElement("div");
+    line.className = "account-create";
+    form.append(line);
+    const name = field(line, "新空间名称");
+    name.maxLength = 60;
+    const add = action(
+      "创建在线空间",
+      async () => {
+        identify(await requestAccount("space", { name: name.value }));
+        accountDialog();
+      },
+      true,
+    );
+    line.append(add);
+    const settings = document.createElement("div");
+    settings.className = "account-actions";
+    form.append(settings);
+    if (s.owner) settings.append(go("members"), go("mail"));
+    settings.append(
+      go("global"),
+      action("退出登录", async () => {
+        await flush();
+        await requestAccount("logout");
+        location.replace(location.pathname);
+        location.reload();
+      }),
+    );
+  } else if (mode === "members" && s) {
+    const name = field(form, "已注册账号");
+    const options = document.createElement("div");
+    options.className = "permission-options";
+    form.append(options);
+    function option(text: string) {
+      const l = document.createElement("label");
+      options.append(l);
+      const c = field(l, text, "checkbox");
+      l.append(tr(text));
+      return c;
+    }
+    const edit = option("编辑和创建文档"),
+      manage = option("管理文档");
+    async function update(name: string, remove = false) {
+      identify(
+        await requestAccount("member", {
+          space: s!.id,
+          name,
+          edit: edit.checked,
+          manage: manage.checked,
+          remove,
+        }),
+      );
+      accountDialog("members");
+    }
+    action("保存成员权限", () => update(name.value), true);
+    for (const m of s.members) {
+      if (m.name === account.name) continue;
+      const row = document.createElement("div");
+      row.className = "space-option";
+      form.append(row);
+      button(
+        row,
+        null,
+        [
+          m.name,
+          m.edit ? tr("可编辑") : tr("只读"),
+          m.manage ? tr("管理文档") : "",
+        ].join("  "),
+        () => {
+          name.value = m.name;
+          edit.checked = m.edit;
+          manage.checked = m.manage;
+        },
+      );
+      button(row, Trash2, tr("移除成员"), () => update(m.name, true), true);
+    }
+    go("account");
+  } else if ((mode === "mail" || mode === "global") && s) {
+    const global = mode === "global";
+    const hint = document.createElement("small");
+    hint.textContent = global
+      ? "INK_ROOMS/admin.token"
+      : tr(s.custom ? "使用独立邮箱" : "默认使用系统邮箱");
+    form.append(hint);
+    const admin = global ? field(form, "系统管理令牌", "password") : null;
+    const host = field(form, "SMTP host"),
+      port = field(form, "SMTP port", "number", "465"),
+      email = field(form, "发件邮箱", "email"),
+      name = field(form, "SMTP 账号"),
+      password = field(form, "SMTP 密码", "password");
+    async function save(clear = false) {
+      identify(
+        await requestAccount("mail", {
+          global,
+          clear,
+          admin: admin?.value,
+          space: s!.id,
+          host: host.value,
+          port: port.value,
+          email: email.value,
+          name: name.value,
+          password: password.value,
+        }),
+      );
+      accountDialog();
+      notify(tr("已保存"));
+    }
+    action("保存", () => save(), true);
+    if (!global && s.custom) action("恢复默认", () => save(true));
+    go("account");
+  } else {
+    const email =
+      mode === "register" || mode === "forgot"
+        ? field(form, "邮箱", "email")
+        : null;
+    const name =
+      mode === "login" || mode === "register"
+        ? field(form, mode === "login" ? "账号或邮箱" : "账号")
+        : null;
+    const password =
+      mode !== "forgot" ? field(form, "密码（至少 10 位）", "password") : null;
+    if (password)
+      password.autocomplete =
+        mode === "login" ? "current-password" : "new-password";
+    action(
+      mode === "forgot" ? "发送重置链接" : labels[mode],
+      async () => {
+        const value = await requestAccount(mode, {
+          email: email?.value,
+          name: name?.value,
+          password: password?.value,
+          token,
+        });
+        if (mode === "forgot") {
+          accountDialog("login");
+          return notify(tr("如邮箱已注册，请查收重置链接"));
+        }
+        identify(value);
+        dlg.close();
+        if (activeRoom) await switchView(activeRoom, false);
+        else if (cloud) await chooseOnline(cloud);
+        else accountDialog();
+      },
+      true,
+    );
+    for (const key of ["login", "register", "forgot"])
+      if (key !== mode) go(key);
+  }
+  dlg.show();
+}
 function restoreOwner(room: string) {
+  if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
   const dlg = folderDialog(tr("恢复管理权限"));
-  const msg = document.createElement("p");
-  msg.textContent = tr(
-    "仅限服务器管理员。请从服务器取得本房间的管理密钥，不要将密钥作为邀请链接分享。",
-  );
-  const field = document.createElement("input");
-  field.type = "password";
-  field.placeholder = tr("管理密钥");
-  field.autocomplete = "off";
-  dlg.append(msg, field);
-  button(dlg, null, tr("验证并管理"), async () => {
-    const key = field.value.trim();
-    if (!/^[a-f0-9]{48}$/.test(key)) return notify(tr("密钥格式错误"));
-    const data = await access(key);
-    if (data.role !== "owner" || data.id !== room)
-      return notify(tr("管理密钥与房间不匹配"));
-    localStorage.setItem("owner:" + room, key);
+  const form = document.createElement("section");
+  form.className = "account-form";
+  dlg.append(form);
+  const email = field(form, "管理者邮箱", "email"),
+    code = field(form, "验证码");
+  button(form, null, tr("发送验证码"), async () => {
+    await requestAccount("code", { room, email: email.value });
+    notify(tr("请查收验证码"));
+  });
+  button(form, null, tr("验证并管理"), async () => {
+    await requestAccount("recover", {
+      room,
+      email: email.value,
+      code: code.value,
+    });
+    await switchView(room, false);
+  }).className = "primary";
+  const hint = document.createElement("small");
+  hint.textContent = "node room-owner.mjs " + room;
+  form.append(hint);
+  const key = field(form, "管理密钥", "password");
+  button(form, null, tr("使用管理令牌"), async () => {
+    await requestAccount("token", { room, token: key.value.trim() });
+    await switchView(room, false);
+  });
+  button(form, null, tr("绑定旧文档到当前空间"), async () => {
+    if (!cloud?.owner) throw Error(tr("请先登录"));
+    await requestAccount("bind", {
+      room,
+      token: key.value.trim(),
+      space: cloud.id,
+    });
     await switchView(room, false);
   });
   dlg.show();
@@ -1222,39 +2208,114 @@ function restoreOwner(room: string) {
 function manage(key: string, data: Access) {
   const dlg = folderDialog(tr("管理协作权限"));
   const notice = document.createElement("p");
-  notice.textContent = tr(
-    "持有链接即可访问。只读成员仍可复制和导出。点权限可更改角色，撤销会立即断开该链接的连接。",
-  );
+
   const list = document.createElement("section");
   list.className = "access-list";
+  notice.textContent = tr("勾选后立即生效。关闭导出后，仍可复制可见内容。");
   dlg.append(notice, list);
   function render(info: Access) {
+    const entry = cloud?.docs.find((d) => d.id === info.id);
+    if (entry) {
+      entry.shared = Object.keys(info.links || {}).length > 0;
+      draw();
+    }
     list.replaceChildren();
     for (const [id, v] of Object.entries(info.links || {})) {
       const row = document.createElement("div"),
         name = document.createElement("strong");
-      name.textContent = ["默认编辑链接", "原编辑链接", "邀请链接"].includes(
-        v.label,
-      )
-        ? tr(v.label)
-        : v.label;
+      name.textContent =
+        v.label === "默认编辑链接"
+          ? tr("默认链接")
+          : ["原编辑链接", "邀请链接"].includes(v.label)
+            ? tr(v.label)
+            : v.label;
       row.append(name);
-      button(row, null, roles[v.role] + " ▾", () => menuRole()).className =
-        "role-choice";
-      function menuRole() {
-        const next = v.role === "viewer" ? "editor" : "viewer";
-        row.replaceChildren(name);
-        button(row, null, tr("取消"), () => render(info));
-        button(row, null, tr("改为") + roles[next], async () =>
-          render(await access(key, "change", id, next)),
-        );
+      const trigger = button(
+        row,
+        null,
+        ((v.login ?? !info.local) ? tr("登录") : tr("访客")) +
+          " · " +
+          roles[v.role] +
+          (v.exportable !== false ? " · " + tr("可导出") : "") +
+          " ▾",
+        () => {},
+      );
+      trigger.className = "role-choice";
+      trigger.ariaExpanded = "false";
+      const choices = document.createElement("div");
+      choices.popover = "auto";
+      trigger.popoverTargetElement = choices;
+      choices.ontoggle = () => {
+        const opening = choices.matches(":popover-open");
+        trigger.ariaExpanded = String(opening);
+        if (!opening) return;
+        const rect = trigger.getBoundingClientRect();
+        choices.style.left =
+          Math.max(6, rect.right - choices.offsetWidth) + "px";
+        choices.style.top =
+          (rect.bottom + choices.offsetHeight + 8 < innerHeight
+            ? rect.bottom + 5
+            : Math.max(6, rect.top - choices.offsetHeight - 5)) + "px";
+      };
+      choices.className = "permission-options";
+      function option(title: string, on: boolean) {
+        const label = document.createElement("label"),
+          input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = on;
+        label.append(input, title);
+        choices.append(label);
+        return input;
       }
+      const edit = option(roles.editor, v.role === "editor"),
+        comment = option(roles.commenter, v.role !== "viewer"),
+        download = option(tr("可导出"), v.exportable !== false);
+      edit.onchange = () => {
+        if (edit.checked) comment.checked = true;
+      };
+      comment.onchange = () => {
+        if (!comment.checked) edit.checked = false;
+      };
+      const login = option(tr("需要登录"), v.login ?? !info.local);
+      choices.onchange = async () => {
+        const next = edit.checked
+          ? "editor"
+          : comment.checked
+            ? "commenter"
+            : "viewer";
+        const inputs = [edit, comment, download, login];
+        inputs.forEach((x) => (x.disabled = true));
+        try {
+          const updated = await access(
+            key,
+            "change",
+            id,
+            next,
+            download.checked ? "1" : "0",
+            login.checked,
+          );
+          Object.assign(v, updated.links![id]);
+          trigger.title =
+            trigger.ariaLabel =
+            trigger.querySelector("span")!.textContent =
+              (login.checked ? tr("登录") : tr("访客")) +
+              " · " +
+              roles[next] +
+              (download.checked ? " · " + tr("可导出") : "") +
+              " ▾";
+        } catch (e: any) {
+          notify(e.message);
+          render(info);
+        } finally {
+          inputs.forEach((x) => (x.disabled = false));
+        }
+      };
       button(
         row,
         Copy,
         tr("复制链接"),
         async () => {
-          const url = location.origin + "/#room=" + id;
+          const url = invitation(id);
           if (navigator.clipboard) await navigator.clipboard.writeText(url);
           else {
             const input = document.createElement("input");
@@ -1267,7 +2328,11 @@ function manage(key: string, data: Access) {
           notify(
             locale === "en"
               ? "Invitation link copied"
-              : tr("已复制") + roles[v.role] + tr("链接"),
+              : tr("已复制") +
+                  ((v.login ?? !info.local) ? tr("登录") : tr("访客")) +
+                  " · " +
+                  roles[v.role] +
+                  tr("链接"),
           );
         },
         true,
@@ -1285,6 +2350,7 @@ function manage(key: string, data: Access) {
         },
         true,
       );
+      row.append(choices);
       list.append(row);
     }
   }
@@ -1294,11 +2360,15 @@ function manage(key: string, data: Access) {
   label.placeholder = tr("备注，如「设计评审组」");
   label.maxLength = 40;
   form.append(label);
-  for (const role of ["viewer", "editor"] as const)
+  for (const role of ["viewer", "commenter", "editor"] as const)
     button(
       form,
       Plus,
-      role === "viewer" ? tr("新建只读链接") : tr("新建编辑链接"),
+      role === "viewer"
+        ? tr("新建只读链接")
+        : role === "commenter"
+          ? tr("新建评论链接")
+          : tr("新建编辑链接"),
       async () => {
         render(await access(key, "create", "", role, label.value));
         label.value = "";
@@ -1308,13 +2378,15 @@ function manage(key: string, data: Access) {
   render(data);
   dlg.show();
 }
+let exportable = true;
 let session = new AbortController(),
   roomActive = false,
   viewer = false;
 let disconnect: (() => void) | undefined;
 let routing = 0;
 const initialTitle = document.title;
-let activeRoom = "",
+let activeMemberDoc = "",
+  activeRoom = "",
   isOffline = () => false;
 function routeId() {
   return /^#room=([a-f0-9]{48})$/.exec(location.hash)?.[1] || "";
@@ -1332,11 +2404,14 @@ async function switchView(id: string, push = true, local?: Doc) {
   )
     throw Error(tr("已取消切换"));
 
+  clearTools();
   const turn = ++routing;
   await flush();
   if (turn !== routing) return;
   if (push)
     history.replaceState({ room: id }, "", location.pathname + location.search);
+  activeMemberDoc = "";
+  localManager = false;
   activeRoom = id;
   isOffline = () => false;
   panel.close();
@@ -1349,24 +2424,32 @@ async function switchView(id: string, push = true, local?: Doc) {
   disconnect = undefined;
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls = [];
+  if (!id) onlineSelected = false;
   roomActive = !!id;
   roomTools = undefined;
+  exportable = true;
   readonly = viewer = false;
   current = undefined!;
   document.title = initialTitle;
-  document.body.classList.remove("opened", "room");
+  document.body.classList.remove(
+    "opened",
+    "room",
+    "link-reader",
+    "reader-expanded",
+  );
   $("main").classList.remove("preview");
   $("#dropdown").hidden = true;
   $("#team")?.remove();
   $("#room-loading")?.remove();
   $("#scroll").classList.remove("room-pending");
   $("#room-search")?.remove();
+  $("#top").after($("#dock"));
   for (const s of ["#top", "#dock", "#edit", "#cover"]) $(s).replaceChildren();
   $(".title").innerHTML =
     `<button id="emoji"></button><textarea rows="1" placeholder="${tr("无标题")}" aria-label="${tr("文档标题")}"></textarea>`;
   $("#scroll").scrollTop = 0;
   if (id) {
-    if ($("#docs").childElementCount === 0) draw();
+    if (!account.name || $("#docs").childElementCount === 0) draw();
     else {
       document
         .querySelectorAll("#docs .selected")
@@ -1379,14 +2462,16 @@ async function switchView(id: string, push = true, local?: Doc) {
   }
   await open(
     local ||
-      docs.find((d) => d.documentId === localStorage.getItem("last")) ||
+      docs.find(
+        (d) => d.documentId === localStorage.getItem("last" + spaceId),
+      ) ||
       docs[0],
   );
 }
 async function boot() {
   panel = modal($(".shell"), tr("十三页"));
   const brand = $("#workspace-brand");
-  const brandKey = "ink-workspace-brand";
+  const brandKey = "ink-workspace-brand" + spaceId;
   let branding: { title?: string; icon?: string; image?: string } = {};
   try {
     branding = JSON.parse(localStorage.getItem(brandKey) || "{}") || {};
@@ -1415,6 +2500,7 @@ async function boot() {
     brand.title = tr("自定义工作区");
   }
   drawBrand();
+  window.addEventListener("ink-language", drawBrand);
   brand.onclick = (event) => {
     event.stopPropagation();
     const dialog = folderDialog(tr("自定义工作区"));
@@ -1441,7 +2527,7 @@ async function boot() {
     url.value = branding.image?.startsWith("data:") ? "" : branding.image || "";
     const file = document.createElement("input");
     file.type = "file";
-    file.accept = "image/png,image/jpeg,image/webp,image/gif,image/avif";
+    file.accept = "image/*,.avif,.jfif,.heic,.bmp,.tif,.tiff";
     file.ariaLabel = tr("上传图标");
     let upload = branding.image?.startsWith("data:") ? branding.image : "";
     const error = document.createElement("small");
@@ -1476,21 +2562,24 @@ async function boot() {
       if (!selected) return;
       save.disabled = true;
       try {
-        if (!imageType.test(selected.type) || selected.size > 5000000)
-          throw Error(tr("请选择 5 MB 以内的图片"));
-        const bitmap = await createImageBitmap(selected);
-        const canvas = document.createElement("canvas");
-        const scale = Math.min(1, 128 / Math.max(bitmap.width, bitmap.height));
-        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-        canvas
-          .getContext("2d")!
-          .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        bitmap.close();
-        upload = canvas.toDataURL("image/png");
+        const blob = await crop(selected, true);
+        if (!blob) {
+          file.value = "";
+          return;
+        }
+        upload = await new Promise<string>((ok, fail) => {
+          const reader = new FileReader();
+          reader.onload = () => ok(String(reader.result));
+          reader.onerror = fail;
+          reader.readAsDataURL(blob);
+        });
         error.textContent = "";
+        const preview = document.createElement("img");
+        preview.width = preview.height = 48;
+        preview.src = upload;
+        error.append(preview);
       } catch {
-        error.textContent = tr("请选择 5 MB 以内的图片");
+        error.textContent = tr("不支持的图片");
       } finally {
         save.disabled = false;
       }
@@ -1502,6 +2591,7 @@ async function boot() {
       branding = {};
       localStorage.removeItem(brandKey);
       drawBrand();
+      void saveToFolder();
       dialog.close();
     });
     const actions = document.createElement("div");
@@ -1522,6 +2612,7 @@ async function boot() {
       };
       localStorage.setItem(brandKey, JSON.stringify(branding));
       drawBrand();
+      void saveToFolder();
       dialog.close();
     };
     dialog.append(form);
@@ -1545,22 +2636,218 @@ async function boot() {
       document.body.classList.remove("opened");
   });
   document.addEventListener("keydown", (ev) => {
+    if (document.querySelector("dialog[open]")) return;
+    if (ev.key === "Escape" && document.querySelector(":popover-open")) return;
+    if (ev.key === "Escape" && document.querySelector(".document-tools"))
+      clearTools();
     if (ev.key === "Escape" && panel.isOpen() && !ev.isComposing) panel.close();
     if (ev.key === "Escape") $("#dropdown").hidden = true;
   });
-  await localView();
-  await switchView(routeId() || history.state?.room || "", false);
+  function viewImage(img: HTMLImageElement) {
+    const dlg = document.createElement("dialog"),
+      copy = new Image();
+    dlg.className = "image-lightbox";
+    copy.src = img.currentSrc || img.src;
+    copy.alt = img.alt;
+    copy.draggable = false;
+    let zoom = 1,
+      x = 0,
+      y = 0,
+      moved = false;
+    function paint() {
+      const fit = Math.min(
+        copy.clientWidth / copy.naturalWidth,
+        copy.clientHeight / copy.naturalHeight,
+      );
+      const dx = Math.max(
+          0,
+          (copy.naturalWidth * fit * zoom - copy.clientWidth) / 2,
+        ),
+        dy = Math.max(
+          0,
+          (copy.naturalHeight * fit * zoom - copy.clientHeight) / 2,
+        );
+      x = Math.min(dx, Math.max(-dx, x));
+      y = Math.min(dy, Math.max(-dy, y));
+      copy.style.transform =
+        "translate(" + x + "px," + y + "px) scale(" + zoom + ")";
+      copy.style.cursor = zoom > 1 ? "grab" : "zoom-out";
+    }
+    dlg.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const r = dlg.getBoundingClientRect(),
+          old = zoom;
+        zoom = Math.max(
+          0.5,
+          Math.min(
+            10,
+            old * Math.exp(-e.deltaY * (e.deltaMode ? 0.04 : 0.0018)),
+          ),
+        );
+        x += (x + r.left + r.width / 2 - e.clientX) * (zoom / old - 1);
+        y += (y + r.top + r.height / 2 - e.clientY) * (zoom / old - 1);
+        paint();
+      },
+      { passive: false },
+    );
+    copy.onpointerdown = (e) => {
+      moved = false;
+      if (e.button !== 0 || zoom <= 1) return;
+      copy.setPointerCapture(e.pointerId);
+      const a = e.clientX,
+        b = e.clientY,
+        startX = x,
+        startY = y;
+      copy.onpointermove = (m) => {
+        if (!copy.hasPointerCapture(m.pointerId)) return;
+        moved ||= Math.hypot(m.clientX - a, m.clientY - b) > 3;
+        x = startX + m.clientX - a;
+        y = startY + m.clientY - b;
+        paint();
+      };
+    };
+    dlg.onclick = (e) => {
+      if (!moved || e.target === dlg) dlg.close();
+      moved = false;
+    };
+    const size = new ResizeObserver(paint);
+    dlg.onclose = () => {
+      size.disconnect();
+      dlg.remove();
+    };
+    dlg.append(copy);
+    copy.onload = paint;
+    size.observe(copy);
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+  for (const type of ["dblclick", "contextmenu"] as const)
+    window.addEventListener(
+      type,
+      (ev) => {
+        const img = (ev.target as Element).closest<HTMLImageElement>(
+          "#edit img.bn-visual-media",
+        );
+        const id = img?.closest<HTMLElement>(".bn-block[data-id]")?.dataset.id;
+        if (!img || !id) return;
+        ev.stopImmediatePropagation();
+        ev.preventDefault();
+        if (type === "dblclick") return viewImage(img);
+        const editor = api.editor;
+        const block = editor.getBlock(id);
+        if (block?.type !== "image") return;
+        const changeProps = (props: any) => {
+          if (!readonly && api.editor === editor && editor.getBlock(id))
+            editor.updateBlock(id, { props });
+        };
+        const width = img.closest(".bn-block-content")!.clientWidth;
+        const actions: any[][] = [[Eye, tr("放大查看"), () => viewImage(img)]];
+        if (!readonly)
+          actions.push(
+            [
+              Picture,
+              tr(block.props.framed ? "移除边框" : "添加边框"),
+              () => changeProps({ framed: !block.props.framed }),
+            ],
+            ...[0.5, 0.75, 1].map((k) => [
+              Columns2,
+              tr("图片") + " · " + k * 100 + "%",
+              () => changeProps({ previewWidth: Math.round(width * k) }),
+            ]),
+            [
+              Settings2,
+              tr("居中对齐"),
+              () => changeProps({ textAlignment: "center" }),
+            ],
+            [
+              Upload,
+              tr("替换图片"),
+              () => {
+                const f = document.createElement("input");
+                f.type = "file";
+                f.accept = "image/*";
+                const upload = roomTools?.upload ?? uploadImage;
+                f.onchange = async () => {
+                  const file = f.files?.[0];
+                  if (!file) return;
+                  try {
+                    changeProps({
+                      url: await upload(await readyImage(file)),
+                      name: file.name,
+                    });
+                  } catch (e: any) {
+                    notify(e.message);
+                  }
+                };
+                f.click();
+              },
+            ],
+            [
+              Trash2,
+              tr("删除图片"),
+              () => {
+                if (!readonly && api.editor === editor)
+                  editor.removeBlocks([id]);
+              },
+            ],
+          );
+        menu(new DOMRect(ev.clientX, ev.clientY), actions);
+      },
+      true,
+    );
+  const target = routeId() || history.state?.room || "";
+  const reset = /^#reset=([a-f0-9]{64})$/.exec(location.hash)?.[1];
+  if (reset) history.replaceState({}, "", location.pathname);
+  const state =
+    !target && accountEnabled
+      ? requestAccount("state").catch(() => ({}))
+      : null;
+  const localReady = localView();
+  if (target) {
+    await Promise.all([localReady, switchView(target, false)]);
+    identify(account);
+  } else {
+    await localReady;
+    await switchView("", false);
+  }
+  if (state && !roomActive) {
+    identify(await state);
+    if (
+      cloud &&
+      !reset &&
+      !roomActive &&
+      !sessionStorage.getItem("explicit-local")
+    )
+      await chooseOnline(cloud);
+  }
+  if (reset) accountDialog("reset", reset);
+  window.addEventListener("focus", async () => {
+    if (!accountEnabled) return;
+    const next = await requestAccount("state").catch(() => null);
+    if (!next) return;
+    const changed = next.name !== account.name;
+    identify(next);
+    if (changed && activeRoom) void switchView(activeRoom, false);
+  });
 }
 async function localView() {
+  if (!spaceId && !localStorage.getItem("ink-guide-v2")) {
+    const { oldSample } = await import("./legacy-samples");
+    await migrateSamples(oldSample, makeGuide);
+    localStorage.setItem("ink-guide-v2", "1");
+  }
   docs = await list();
   if (!docs.length) {
-    docs = localStorage.getItem("last") ? [fresh()] : structuredClone(seeds);
+    docs = localStorage.getItem("last" + spaceId) ? [fresh()] : [makeGuide()];
     await Promise.all(docs.map((d) => put(d)));
   }
   const sb = button($("#nav"), Search, tr("搜索"), search);
   sb.insertAdjacentHTML("beforeend", "<kbd>⌘ K</kbd>");
 
-  button($("footer"), Upload, tr("导入文档"), load);
+  button($("footer"), Upload, tr("导入文档"), () => load());
+  button($("footer"), FolderInput, tr("导入文件夹"), () => load(true));
   button($("footer"), CircleHelp, tr("使用帮助"), () => {
     const guide =
       docs.find((x) => x.title === tr("使用指南")) ||
@@ -1568,39 +2855,222 @@ async function localView() {
         (x) =>
           ["使用指南", "Getting started"].includes(x.title) && x.emoji === "👋",
       );
-    return guide
-      ? open(guide)
-      : create(fresh(tr("使用指南"), "👋", seeds.at(-1)!.blocks));
+    return guide ? open(guide) : create(makeGuide());
   });
-  const languageButton = button($("footer"), Languages, tr("语言"), () => {
-    menu(
-      languageButton,
-      Object.entries({ auto: tr("自动"), ...languages }).map(
-        ([value, label]) => [
-          preference === value ? Check : null,
-          label,
-          async () => {
-            if (value === preference) return;
-            if (isOffline()) return notify(tr("尚未同步"));
-            await flush();
-            localStorage.setItem("ink-language", value);
-            location.reload();
-          },
-        ],
-      ),
-    );
-  });
+  const languageButton = languageControl($("footer"));
   languageButton.id = "language";
   const languageName = document.createElement("small");
   languageName.textContent = languages[locale];
   languageButton.append(languageName);
-  const local = button($("footer"), HardDrive, tr("本地工作区"), () =>
-    notify(tr("数据仅保存在当前浏览器，请定期导出完整文档包")),
+  const spaces = (): Record<string, string> =>
+    JSON.parse(localStorage.getItem("ink-spaces") || "{}");
+  const local = button(
+    $("footer"),
+    HardDrive,
+    spaces()[spaceId] || tr("本地工作区"),
+    async () => {
+      const dlg = folderDialog(tr("切换工作区"));
+      const currentLocation = await locationFor();
+      async function select(key: string) {
+        sessionStorage.setItem("explicit-local", "1");
+        if (key === spaceId) {
+          onlineSelected = false;
+          draw();
+          return roomActive ? switchView("") : dlg.close();
+        }
+        if (roomActive) await switchView("");
+        await flush();
+        localStorage.setItem("ink-active-space", key);
+        history.replaceState({}, "", location.pathname);
+        location.reload();
+      }
+      const section = document.createElement("section");
+      section.className = "spaces";
+      dlg.append(section);
+      for (const space of account.spaces || []) {
+        const row = document.createElement("div");
+        row.className = "space-row";
+        section.append(row);
+        const choice = button(row, space.team ? Users : Cloud, space.name, () =>
+          chooseOnline(space),
+        );
+        const storage = document.createElement("small");
+        storage.textContent =
+          tr(space.team ? "团队" : "在线") +
+          " · " +
+          tr(space.owner ? "我创建的" : "我加入的") +
+          " · " +
+          tr("服务器存储");
+        choice.append(storage);
+        choice.ariaPressed = String(onlineSelected && space === cloud);
+      }
+      for (const [key, title] of Object.entries({
+        "": tr("本地工作区"),
+        ...spaces(),
+      })) {
+        const row = document.createElement("div");
+        row.className = "space-row";
+        section.append(row);
+        const choice = button(
+          row,
+          key === spaceId ? Check : HardDrive,
+          title,
+          () => select(key),
+        );
+        choice.ariaPressed = String(!onlineSelected && key === spaceId);
+        const locationInfo =
+          key === spaceId ? currentLocation : await locationFor(key);
+        const path = document.createElement("small");
+        path.textContent = path.title = locationInfo
+          ? locationInfo.dir.name + " / " + locationInfo.file
+          : tr("浏览器本地存储") + " · IndexedDB";
+        choice.append(path);
+        if (key === spaceId) {
+          if (pickFolder) {
+            const move = button(
+              row,
+              FolderInput,
+              tr("更改位置并迁移"),
+              async () => {
+                try {
+                  const dest = await pickFolder!();
+                  move.disabled = true;
+                  await flush();
+                  const result = await migrate(spaceId, title, dest);
+                  path.textContent = result.dir.name + " / " + result.file;
+                  await saveToFolder();
+                  notify(tr("迁移完成，原副本已保留"));
+                } catch (e: any) {
+                  if (e.name !== "AbortError") notify(e.message);
+                } finally {
+                  move.disabled = false;
+                }
+              },
+            );
+            if (
+              currentLocation &&
+              (await currentLocation.dir.queryPermission({
+                mode: "readwrite",
+              })) !== "granted"
+            ) {
+              button(row, null, tr("重新授权"), async () => {
+                await reconnect(currentLocation);
+                await saveToFolder();
+                dlg.close();
+              });
+            }
+          }
+        }
+      }
+      const form = document.createElement("form"),
+        field = document.createElement("input"),
+        add = document.createElement("button"),
+        tip = document.createElement("small"),
+        label = document.createElement("label");
+      label.textContent = tr("工作区名称");
+      field.className = "ink-field";
+      field.placeholder = tr("请先输入工作区名称");
+      field.maxLength = 40;
+      label.append(field);
+      const storage = document.createElement("select");
+      storage.className = "ink-field";
+      storage.ariaLabel = tr("存储位置");
+      storage.add(new Option(tr("在线") + " · " + tr("服务器存储"), "online"));
+      if (pickFolder)
+        storage.add(
+          new Option(tr("本地工作区") + " · " + tr("选择存放位置"), "folder"),
+        );
+
+      let dest: FileSystemDirectoryHandle | undefined;
+      const choose = button(form, Folder, tr("选择存放位置"), async () => {
+        try {
+          dest = await pickFolder!();
+          choose.querySelector("span")!.textContent = dest!.name;
+          validate();
+        } catch (e: any) {
+          if (e.name !== "AbortError") notify(e.message);
+        }
+      });
+      choose.type = "button";
+      add.type = "submit";
+      form.prepend(label, storage);
+      form.append(add, tip);
+      dlg.append(form);
+      const validate = () => {
+        const online = storage.value === "online";
+        choose.hidden = online;
+        choose.disabled = !field.value.trim();
+        add.disabled =
+          (!online || !!account.name) &&
+          (!field.value.trim() || (!online && !dest));
+        add.textContent =
+          online && !account.name ? tr("登录") : tr("新建工作区");
+        tip.textContent = online ? tr("服务器存储") : tr("选择存放位置");
+      };
+      storage.onchange = validate;
+
+      validate();
+      field.oninput = validate;
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const name = field.value.trim();
+        if (storage.value === "online" && !account.name) {
+          dlg.close();
+          accountDialog();
+          return;
+        }
+        if (!name || add.disabled) return;
+        if (storage.value === "online") {
+          add.disabled = true;
+          try {
+            const value = await requestAccount("space", { name });
+            identify(value);
+            if (cloud) await chooseOnline(cloud);
+          } catch (err: any) {
+            tip.textContent = err.message;
+            add.disabled = false;
+          }
+          return;
+        }
+        if ([tr("本地工作区"), ...Object.values(spaces())].includes(name)) {
+          notify(tr("名称已存在"));
+          return;
+        }
+        const key = createId() + ":";
+        add.disabled = true;
+        try {
+          if (dest)
+            await migrate(key, name, dest as Parameters<typeof migrate>[2]);
+          localStorage.setItem(
+            "ink-spaces",
+            JSON.stringify({ ...spaces(), [key]: name }),
+          );
+          await select(key);
+        } catch (e: any) {
+          tip.textContent = e.message;
+          validate();
+        }
+      };
+      dlg.show();
+    },
   );
   local.className = "local";
+  local.dataset.localName = spaces()[spaceId] || "";
+  accountButton = button($("footer"), Users, tr("登录"), () => accountDialog());
+  accountButton.className = "account-button";
+  local.before(accountButton);
+  const folder = await locationFor();
+  if (
+    folder &&
+    (await folder.dir.queryPermission({ mode: "readwrite" })) !== "granted"
+  ) {
+    document.body.classList.add("folder-offline");
+    notify(tr("需要文件夹写入权限"));
+  } else if (folder) void saveToFolder();
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") $("#dropdown").hidden = true;
-    if (roomActive && ev.key === "k") return;
+    if (roomActive && (!account.name || (ev.key === "k" && !onlineSelected)))
+      return;
     if ((ev.metaKey || ev.ctrlKey) && !ev.defaultPrevented && !ev.isComposing) {
       if (ev.key === "k") {
         ev.preventDefault();
@@ -1608,7 +3078,11 @@ async function localView() {
       }
       if (ev.key === "n") {
         ev.preventDefault();
-        create(fresh());
+        if (onlineSelected && cloud) {
+          if (cloud.edit)
+            void createOnline().catch((err) => notify(err.message));
+          else notify(tr("当前空间没有创建权限"));
+        } else create(fresh());
       }
     }
   });
@@ -1636,28 +3110,57 @@ function share() {
   dialog.replaceChildren();
   const msg = document.createElement("p");
   dialog.append(msg);
-  const key = "room:" + current.documentId;
+  const key = spaceId + "local-room:" + current.documentId;
   const existing = localStorage.getItem(key);
   msg.textContent = tr(
-    "创建当前文档（含图片和封面）的协作副本，本地原文保持独立。任何持有链接的人均可编辑。请勿通过 HTTP 分享敏感信息。",
+    "仅上传当前文档的副本。持有编辑链接的人无需登录即可编辑。",
   );
   async function invite(id: string) {
-    const secret = localStorage.getItem("owner:" + id);
-    const info = secret ? await access(secret) : undefined;
+    const secret = id;
+    const info = await access(id);
     if (!dialog.contains(msg)) return;
-    const shareId = info
+    const shareId = info.manage
       ? Object.keys(info.links || {}).find(
           (k) => info.links![k].role === "editor",
         )
-      : id;
+      : undefined;
     dialog.replaceChildren(msg);
-    msg.textContent = tr("任何持有链接的人均可编辑此协作副本。");
+    msg.textContent = shareId
+      ? info.links![shareId].login
+        ? tr("此链接需要登录后编辑。")
+        : tr("持有此链接的人无需登录即可编辑，请谨慎分享。")
+      : tr("管理协作权限");
     if (shareId) {
       const input = document.createElement("input");
       input.readOnly = true;
-      input.value = location.origin + "/#room=" + shareId;
+      input.value = invitation(shareId);
       input.onclick = () => input.select();
       dialog.append(input);
+      const login = document.createElement("input"),
+        label = document.createElement("label");
+      login.type = "checkbox";
+      login.checked = !!info.links![shareId].login;
+      label.className = "require-login";
+      label.append(login, tr("需要登录"));
+      dialog.append(label);
+      login.onchange = async () => {
+        login.disabled = true;
+        try {
+          await access(
+            id,
+            "change",
+            shareId,
+            "editor",
+            info.links![shareId].exportable === false ? "0" : "1",
+            login.checked,
+          );
+          await invite(id);
+        } catch (e: any) {
+          login.checked = !login.checked;
+          login.disabled = false;
+          notify(e.message);
+        }
+      };
       button(dialog, null, tr("复制邀请链接"), async () => {
         input.select();
         if (navigator.clipboard)
@@ -1666,9 +3169,14 @@ function share() {
           return notify(tr("请手动复制选中的链接"));
         notify(tr("已复制邀请链接"));
       });
-    } else msg.textContent = tr("当前没有可编辑的邀请链接");
+    } else
+      msg.textContent = tr(
+        info.manage
+          ? "当前没有可编辑的邀请链接"
+          : "已创建，请联系管理者获取邀请链接",
+      );
     button(dialog, Users, tr("进入协作"), () => switchView(id));
-    if (info && secret)
+    if (info.manage)
       button(dialog, Settings2, tr("管理权限"), () => manage(secret, info));
   }
   if (existing)
@@ -1692,15 +3200,22 @@ function share() {
         }
         const response = await fetch("/collab", {
           method: "POST",
-          headers: { "Content-Type": "application/octet-stream" },
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Space": "local",
+          },
           body: new Uint8Array(encodeStateAsUpdate(doc)),
         });
         doc.destroy();
         if (!response.ok) throw Error(tr("创建失败，请检查协作服务或文档大小"));
-        const { id, owner } = await response.json();
-        localStorage.setItem("owner:" + id, owner);
-        localStorage.setItem("joined:" + id, name(source));
+        const { id } = await response.json();
+        localStorage.setItem(spaceId + "joined:" + id, name(source));
         localStorage.setItem(key, id);
+        collapsed.delete(tr("协作"));
+        draw();
+        document
+          .querySelector('.recent-room[data-room="' + id + '"]')
+          ?.scrollIntoView({ block: "nearest" });
         if (dialog.isOpen() && dialog.contains(start)) await invite(id);
       } catch (err: any) {
         msg.textContent = err.message;
@@ -1713,14 +3228,19 @@ function share() {
 import type { Doc as SharedDoc } from "yjs";
 import { MessageSquare, MapPin, UserRoundPen } from "lucide";
 const imageType = /^image\/(png|jpeg|webp|gif|avif)$/;
+async function readyImage(f: File, limit = 3000000) {
+  if (limit <= 0) throw Error(tr("协作文档超出图片容量，请压缩或使用图片链接"));
+  if (f.size > limit || !imageType.test(f.type)) notify(tr("正在压缩图片"));
+  return prepare(f, limit);
+}
 async function addAsset(doc: SharedDoc, key: string, file: Blob) {
   if (
     !imageType.test(file.type) &&
-    !(audioType.test(file.type) && file.size <= 3000000)
+    !(audioType.test(file.type) && file.size <= 10 * 1024 * 1024)
   )
     throw Error(tr("请使用常见图片格式"));
   const data = new Uint8Array(await file.arrayBuffer());
-  if (encodeStateAsUpdate(doc).length + data.length > 3800000)
+  if (encodeStateAsUpdate(doc).length + data.length > 15 * 1024 * 1024)
     throw Error(tr("协作文档超出图片容量，请压缩或使用图片链接"));
   doc.getMap("images").set(key, { type: file.type, data });
   return key;
@@ -1775,20 +3295,61 @@ async function joinRoom(id: string, signal: AbortSignal) {
   $("#scroll").append(loading);
   const t = $(".title textarea") as HTMLTextAreaElement;
   t.disabled = true;
-  const key = localStorage.getItem("owner:" + id) || id;
+  const key = id;
   let info: Access;
+  const early = (window as any).earlyAccess;
   try {
-    info = await access(key);
+    const response = early?.key === key ? await early.result : null;
+    delete (window as any).earlyAccess;
+    if (signal.aborted) {
+      early?.warm?.socket.close();
+      return;
+    }
+    info = response ? await readAccess(response) : await access(key);
+    performance.mark("room-access");
   } catch (err: any) {
+    if (signal.aborted) return;
+    if (accountEnabled && err.message !== tr("请先登录后查看文档"))
+      identify(await requestAccount("state").catch(() => ({})));
     if (signal.aborted) return;
     loadingText.textContent = err.message;
     loading.classList.add("failed");
+    if (!account.name) {
+      languageControl($("#top"), true);
+      button($("#top"), null, tr("登录"), () => accountDialog());
+    }
     button($("#top"), ArrowLeft, tr("返回工作区"), () => switchView(""));
     button($("#top"), Settings2, tr("恢复管理权限"), () => restoreOwner(id));
     return;
   }
   if (signal.aborted) return;
-  viewer = readonly = info.role === "viewer";
+  document.body.classList.toggle(
+    "link-reader",
+    info.role === "viewer" && !info.manage,
+  );
+  activeMemberDoc = info.space ? info.id || "" : "";
+  localManager = !!info.local && !!info.manage;
+  onlineSelected = !!info.space || (!!info.account.name && !localManager);
+  identify(info.account, info.space);
+  exportable = info.exportable !== false;
+  const commenter = info.role === "commenter";
+  team.classList.toggle("commenter", commenter);
+  const post = commenter
+    ? async (item: object) => {
+        try {
+          const response = await fetch("/collab/comment", {
+            method: "POST",
+            headers: { "X-Room-Key": key, "Content-Type": "application/json" },
+            body: JSON.stringify(item),
+            signal,
+          });
+          if (response.ok) return true;
+        } catch {}
+        notify(tr("操作失败，请稍后重试"));
+        return false;
+      }
+    : undefined;
+  viewer = readonly = info.role === "viewer" || commenter;
   t.readOnly = viewer;
   const n = crypto.getRandomValues(new Uint16Array(1))[0];
   const colors = [
@@ -1810,7 +3371,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
     "#374151",
   ];
   const user = {
-    name: localStorage.getItem("ink-name") || tr("访客") + n,
+    name: account.name || localStorage.getItem("ink-name") || tr("访客") + n,
     color: localStorage.getItem("ink-color") || colors[n % colors.length],
   };
   const { provider, doc, extension, destroy } = onlineRoom(
@@ -1818,6 +3379,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
     key,
     user,
     info.role,
+    early?.key === key ? early.warm : undefined,
   );
   disconnect = destroy;
   isOffline = () => !!api && !provider.synced;
@@ -1945,6 +3507,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
     if (!ready) return;
     presence();
     if (api || signal.aborted) return;
+    performance.mark("room-sync");
     current = fresh();
     const meta = doc.getMap<any>("meta");
     const sharedRead = async (key: string) => {
@@ -1975,13 +3538,26 @@ async function joinRoom(id: string, signal: AbortSignal) {
         space.className = "spacer";
         top.append(space);
         button(top, Search, tr("搜索正文"), find, true).id = "room-search";
-        const starKey = "star:joined:" + id;
-        const starred = !!localStorage.getItem(starKey);
+        const starKey = spaceId + "star:joined:" + id;
+        const memberDoc = onlineSelected
+          ? cloud?.docs.find((d) => d.id === activeMemberDoc)
+          : undefined;
+        const starred = memberDoc
+          ? !!memberDoc.favorite
+          : !!localStorage.getItem(starKey);
         const star = button(
           top,
           Star,
           starred ? tr("取消收藏") : tr("添加收藏"),
-          () => {
+          async () => {
+            if (memberDoc && cloud) {
+              await organize(cloud, "favorite", {
+                doc: memberDoc.id,
+                enabled: !starred,
+              });
+              topbar();
+              return;
+            }
             if (starred) localStorage.removeItem(starKey);
             else localStorage.setItem(starKey, "1");
             topbar();
@@ -2000,7 +3576,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
             if (team.hidden) return;
             if (!compose.value.trim() && !parent) selectTarget();
             thread.scrollIntoView({ block: "nearest" });
-            if (!readonly) compose.focus({ preventScroll: true });
+            if (!readonly || commenter) compose.focus({ preventScroll: true });
           },
           true,
         );
@@ -2016,9 +3592,9 @@ async function joinRoom(id: string, signal: AbortSignal) {
         const role = button(
           top,
           Users,
-          info.role === "owner" ? tr("管理权限") : roles[info.role],
+          info.manage ? tr("管理权限") : roles[info.role],
           async () => {
-            if (info.role === "owner") manage(key, await access(key));
+            if (info.manage) manage(key, await access(key));
             else
               menu(role, [
                 [
@@ -2053,6 +3629,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
         }
         const copy = JSON.parse(JSON.stringify(d, (_, v) => map.get(v) || v));
         await put(copy);
+        await saveToFolder();
         docs.unshift(copy);
         draw();
         notify(tr("已保存至本地工作区"));
@@ -2062,10 +3639,19 @@ async function joinRoom(id: string, signal: AbortSignal) {
       collaboration: extension,
       readOnly: viewer,
       toolbar: pinned,
-      uploadImage: upload,
+      uploadImage: async (f) =>
+        upload(
+          await readyImage(
+            f,
+            Math.min(
+              3000000,
+              15 * 1024 * 1024 - encodeStateAsUpdate(doc).length,
+            ),
+          ),
+        ),
       uploadAudio: async (file) => {
-        if (!audioType.test(file.type) || file.size > 3000000)
-          throw Error(tr("请选择 3 MB 以内的音频文件"));
+        if (!audioType.test(file.type) || file.size > 10 * 1024 * 1024)
+          throw Error(tr("请选择 10 MB 以内的音频文件"));
         return upload(file);
       },
       resolveAsset: async (u) => {
@@ -2139,6 +3725,17 @@ async function joinRoom(id: string, signal: AbortSignal) {
     }
     function selectTarget() {
       targetHint.title = tr("定位评论段落");
+      const sel = window.getSelection();
+      const target = sel?.anchorNode;
+      const el = target instanceof Element ? target : target?.parentElement;
+      const selected =
+        commenter && el?.closest<HTMLElement>("#edit .bn-block[data-id]");
+      if (selected) {
+        anchor = selected.dataset.id!;
+        quote = sel?.toString().trim().slice(0, 72) || excerpt(anchor);
+        targetHint.textContent = tr("引用 · ") + quote;
+        return;
+      }
       anchor = api.editor.getTextCursorPosition().block.id;
       quote =
         api.editor.getSelectedText().trim().slice(0, 72) || excerpt(anchor);
@@ -2202,9 +3799,10 @@ async function joinRoom(id: string, signal: AbortSignal) {
       comments,
       replies,
       user,
-      () => readonly,
+      () => readonly && !commenter,
       notify,
       signal,
+      post,
     );
     const dropdown = $("#dropdown");
     function selectionMenu(ev: MouseEvent, tableActions?: HTMLElement) {
@@ -2213,7 +3811,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
         (ev.defaultPrevented || (ev.target as Element).closest("td, th"))
       )
         return;
-      if (readonly || !api.editor.isEditable) return;
+      if (readonly && !commenter) return;
       const selection = window.getSelection();
       if (!selection?.rangeCount || selection.isCollapsed) return;
       const range = selection.getRangeAt(0).cloneRange();
@@ -2222,7 +3820,9 @@ async function joinRoom(id: string, signal: AbortSignal) {
       const block = (
         point instanceof Element ? point : point.parentElement
       )?.closest<HTMLElement>(".bn-block")?.dataset.id;
-      const text = api.editor.getSelectedText();
+      const text = commenter
+        ? selection.toString()
+        : api.editor.getSelectedText();
       if (!block || !text.trim()) return;
       const keyboard = !ev.clientX && !ev.clientY;
       if (
@@ -2245,7 +3845,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
           MessageSquare,
           tr("评论"),
           () => {
-            if (readonly) return;
+            if (readonly && !commenter) return;
             showComment(block, text.trim(), range);
           },
         ],
@@ -2301,9 +3901,27 @@ async function joinRoom(id: string, signal: AbortSignal) {
     const submit = document.createElement("button");
     submit.textContent = tr("发送");
     form.append(submit);
-    form.onsubmit = (e) => {
+    form.onsubmit = async (e) => {
       e.preventDefault();
-      if (!compose.value.trim() || readonly) return;
+      if (!compose.value.trim() || (readonly && !commenter) || compose.disabled)
+        return;
+      if (post) {
+        compose.disabled = true;
+        const ok = await post({
+          body: compose.value.trim(),
+          name: user.name,
+          thread: parent,
+          block: anchor,
+          quote,
+        });
+        compose.disabled = false;
+        if (ok) {
+          compose.value = "";
+          reply("");
+          selectTarget();
+        }
+        return;
+      }
       if (parent) {
         if (!comments.has(parent) || comments.get(parent)?.done)
           return notify(tr("讨论已解决，请先重新打开"));
@@ -2448,16 +4066,17 @@ async function joinRoom(id: string, signal: AbortSignal) {
           line.textContent = r.name + "：" + r.body;
           card.append(line);
         }
-        if (!resolved)
+        if (!resolved && (!readonly || commenter))
           button(card, null, tr("回复"), () => reply(key)).className = "answer";
-        button(card, Check, resolved ? tr("重新打开") : tr("解决"), () => {
-          if (!readonly) {
-            if (parent === key && compose.value.trim())
-              return notify(tr("请先发送或取消正在编辑的回复"));
-            if (parent === key) reply("");
-            comments.set(key, { ...item, done: !item.done });
-          }
-        });
+        if (!readonly)
+          button(card, Check, resolved ? tr("重新打开") : tr("解决"), () => {
+            if (!readonly) {
+              if (parent === key && compose.value.trim())
+                return notify(tr("请先发送或取消正在编辑的回复"));
+              if (parent === key) reply("");
+              comments.set(key, { ...item, done: !item.done });
+            }
+          });
         results.append(card);
       }
     }
@@ -2518,16 +4137,27 @@ async function joinRoom(id: string, signal: AbortSignal) {
       },
       { signal },
     );
+    window.addEventListener(
+      "ink-language",
+      () => {
+        presence();
+        discussion();
+      },
+      { signal },
+    );
     discussion();
     topbar();
     const title = doc.getText("title");
     const render = () => {
       if (t.value !== title.toString()) t.value = title.toString();
       current.title = t.value;
-      localStorage.setItem("joined:" + id, name(current));
-      const row = $(".recent-room.selected button:first-child");
-      if (!row) draw();
-      else {
+      const cloudItem =
+        cloud?.docs.find((d) => d.id === info.id) ||
+        account.external?.find((d) => d.id === id);
+      if (cloudItem) cloudItem.title = name(current);
+      for (const row of document.querySelectorAll<HTMLButtonElement>(
+        ".recent-room.selected button:first-child",
+      )) {
         row.title = row.ariaLabel = name(current);
         row.querySelector("span")!.textContent = name(current);
       }

@@ -25,10 +25,10 @@ export function detect(
 const root =
   typeof document === "undefined" ? undefined : document.documentElement;
 const workspace = root?.hasAttribute("data-inkleaf");
-export const preference = workspace
+export let preference = workspace
   ? localStorage.getItem("ink-language") || "auto"
   : "auto";
-export const locale: Locale = Object.hasOwn(languages, preference)
+export let locale: Locale = Object.hasOwn(languages, preference)
   ? (preference as Locale)
   : workspace
     ? detect(
@@ -45,4 +45,43 @@ export function tr(key: string) {
 if (workspace && root) {
   root.lang = locale;
   document.title = tr("十三页") + " · " + tr("本地工作区");
+}
+export function changeLanguage(value: string) {
+  const previous = new Map(Object.keys(messages).map((key) => [tr(key), key]));
+  preference = value;
+  localStorage.setItem("ink-language", value);
+  locale = Object.hasOwn(languages, value)
+    ? (value as Locale)
+    : detect(
+        root?.dataset.country || "",
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        navigator.language,
+      );
+  document.documentElement.lang = locale;
+  for (const el of document.querySelectorAll<HTMLElement>(
+    "#nav button,#nav span,#collapse button,#outline,.title textarea,footer button,footer button span,#dock *,#team>header *,#team input,#team h3,#top button,.ink-side button,#room-loading strong",
+  )) {
+    for (const attr of ["title", "aria-label", "placeholder"]) {
+      const key = previous.get(el.getAttribute(attr) || "");
+      if (key) el.setAttribute(attr, tr(key));
+    }
+    if (el.matches("textarea,input,#outline")) continue;
+    for (const node of el.childNodes)
+      if (node.nodeType === 3) {
+        const key = previous.get(node.textContent?.trim() || "");
+        if (key) node.textContent = tr(key);
+      }
+  }
+  window.dispatchEvent(new Event("ink-language"));
+  const label = document.querySelector("#language small");
+  if (label) label.textContent = languages[locale];
+}
+// Labels captured when a menu was constructed may belong to the previous locale.
+const labelKeys = new Map(
+  Object.entries(messages).flatMap(([key, pair]) =>
+    [key, ...pair].map((label) => [label, key] as const),
+  ),
+);
+export function menuLabel(label: string) {
+  return tr(labelKeys.get(label) ?? label);
 }

@@ -1,6 +1,6 @@
 import { formats, tree } from "../blocks/embeds";
 import { grid, asTable, tableTools } from "./tables";
-import { tr } from "../i18n";
+import { tr, locale, menuLabel } from "../i18n";
 import { modal } from "./modal";
 import { createId } from "../core/id";
 import { computePosition, flip, shift, offset } from "@floating-ui/dom";
@@ -126,14 +126,15 @@ export function controls(
     );
     return panel;
   }
-  function address(asCard: boolean) {
-    const label = asCard ? tr("插入链接卡片") : tr("编辑链接");
+  function address(asCard: boolean, existing?: any) {
+    const label = asCard && !existing ? tr("插入链接卡片") : tr("编辑链接");
     const panel = editorPanel(label);
     panel.innerHTML = `<form novalidate><strong></strong><input class="ink-field" aria-label="${tr("链接地址")}" placeholder="https://example.com" autocomplete="off"><small role="alert"></small><div class="ink-actions"><button type="button">${tr("取消")}</button><button type="submit">${tr("应用")}</button></div></form>`;
     panel.querySelector("strong")!.textContent = label;
     const field = panel.querySelector("input")!;
     const selected = e.getSelectedText();
     field.value =
+      existing?.props.url ||
       (asCard ? "" : e.getSelectedLinkUrl()) ||
       (valid(selected, !asCard) ? selected : "");
     panel.querySelector("button")!.onclick = () => panel.close();
@@ -150,7 +151,11 @@ export function controls(
       panel.close();
       if (!e.isEditable || signal.aborted) return;
       e.focus();
-      if (asCard) card(u);
+      if (existing)
+        e.updateBlock(existing.id, {
+          props: { url: u, title: "", description: "" },
+        });
+      else if (asCard) card(u);
       else e.createLink(u, selected || u);
     };
     panel.show();
@@ -466,7 +471,7 @@ export function controls(
       };
       const upload = document.createElement("label");
       upload.className = "audio-upload";
-      upload.append(tr("上传音频") + " · ≤ 3 MB", audioFile);
+      upload.append(tr("上传音频") + " · ≤ 10 MB", audioFile);
       field.nextElementSibling!.after(upload);
     }
     if (csv) {
@@ -542,6 +547,26 @@ export function controls(
         sourcePanel(b.type, b.id);
     },
     { signal },
+  );
+  root.addEventListener(
+    "contextmenu",
+    (ev) => {
+      if (!e.isEditable) return;
+      const target = (ev.target as Element).closest(".htmlEmbed,.ink-card");
+      const id = target?.closest<HTMLElement>("[data-id]")?.dataset.id;
+      if (!id) return;
+      const block = e.getBlock(id);
+      if (!block || !["htmlEmbed", "linkCard"].includes(block.type)) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      close();
+      pop.replaceChildren();
+      if (block.type === "linkCard")
+        item(tr("编辑链接"), () => address(true, block));
+      else item(tr("编辑") + " HTML", () => sourcePanel(block.type, id));
+      show(pop, new DOMRect(ev.clientX, ev.clientY, 1, 1));
+    },
+    { signal, capture: true },
   );
   const entries: any[] = [
     [tr("正文"), "paragraph"],
@@ -624,20 +649,49 @@ export function controls(
     [tr("分割线")]: ["fgx", "fengexian"],
     [tr("链接卡片")]: ["lj", "ljkp", "lianjie", "kp"],
     [tr("表格")]: ["bg", "biaoge"],
-    [tr("嵌入视频")]: ["video", "sp", "shipin"],
-    [tr("嵌入音频")]: ["audio", "au", "yp"],
-    [tr("树状图")]: ["tree", "szt", "mindmap"],
+    [tr("嵌入视频")]: ["sp", "video", "shipin"],
+    [tr("嵌入音频")]: ["yp", "audio", "au"],
+    [tr("树状图")]: ["szt", "tree", "mindmap"],
     [tr("嵌入 HTML")]: ["html"],
     [tr("导入 CSV")]: ["csv", "excel", "tsv"],
     [tr("图片")]: ["tp", "tupian"],
   };
+  const english: Record<string, string> = {
+    paragraph: "paragraph",
+    checkListItem: "todo",
+    bulletListItem: "bullet",
+    numberedListItem: "numbered",
+    quote: "quote",
+    callout: "callout",
+    toggleListItem: "toggle",
+    codeBlock: "code",
+    divider: "divider",
+    linkCard: "link",
+    table: "table",
+    image: "image",
+    videoEmbed: "video",
+    audioEmbed: "audio",
+    treeDiagram: "tree",
+    htmlEmbed: "html",
+    sql: "sql",
+    csv: "csv",
+  };
+  for (const [label, type, props] of entries) {
+    const command = type === "heading" ? "h" + props.level : english[type];
+    if (command) (aliases[label] ??= []).push(command);
+  }
   function list(r: DOMRect, query = "") {
     pop.replaceChildren();
     active = 0;
     const needle = query.toLowerCase().trim();
     const rank = ([label, type]: any[]) => {
       if (!needle) return 1;
-      const keys = [label, type.toLowerCase(), ...(aliases[label] || [])];
+      const keys = [
+        menuLabel(label).toLowerCase(),
+        label,
+        type.toLowerCase(),
+        ...(aliases[label] || []),
+      ];
       if (keys.includes(needle)) return 3;
       if (keys.some((k) => k.startsWith(needle))) return 2;
       return Number((label + type).toLowerCase().includes(needle));
@@ -645,10 +699,12 @@ export function controls(
     for (const [label, type, props] of entries
       .filter(rank)
       .sort((a, b) => rank(b) - rank(a))) {
-      const btn = item(label, () => add(type, props));
+      const btn = item(menuLabel(label), () => add(type, props));
       if (aliases[label]) {
         const hint = document.createElement("small");
-        hint.textContent = "/" + aliases[label][0];
+        hint.textContent =
+          "/" +
+          (locale === "zh-CN" ? aliases[label][0] : aliases[label].at(-1));
         btn.append(hint);
       }
     }
@@ -695,7 +751,7 @@ export function controls(
     item(tr("删除块"), () => e.removeBlocks(blocks));
     if (blocks.every((x) => Array.isArray(x.content)))
       for (const [label, type, props] of entries.slice(0, 10))
-        item(tr("转为") + label, () =>
+        item(tr("转为") + menuLabel(label), () =>
           e.transact(() =>
             blocks.forEach((x: any) => {
               if (Array.isArray(x.content)) e.updateBlock(x, { type, props });
