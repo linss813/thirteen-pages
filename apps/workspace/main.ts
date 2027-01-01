@@ -7,7 +7,13 @@ import {
   syncFolder,
 } from "./directory";
 import { migrateSamples, space as spaceId } from "../../packages/storage";
-import { markdown, dropped, type Entry } from "./imports";
+import {
+  markdown,
+  dropped,
+  importFolders,
+  importDirectory,
+  type Entry,
+} from "./imports";
 import { crop, prepare } from "./pictures";
 import { documentHTML } from "./export-html";
 import { findBar } from "./find";
@@ -231,7 +237,7 @@ function toggle() {
   document.body.classList.toggle(innerWidth <= 760 ? "opened" : "closed");
 }
 const collapsed = new Set<string>();
-type WorkspaceFolder = { id: string; title: string };
+type WorkspaceFolder = { id: string; title: string; parentId?: string };
 const folderKey = "ink-workspace-folders" + spaceId;
 function readFolders(): WorkspaceFolder[] {
   try {
@@ -266,6 +272,7 @@ function folderName(
   existing?: WorkspaceFolder,
   space?: Space,
   zone: "personal" | "collab" = "collab",
+  parent?: string,
 ) {
   const dlg = folderDialog(existing ? tr("重命名文件夹") : tr("新建文件夹"));
   const form = document.createElement("form");
@@ -300,7 +307,15 @@ function folderName(
     const folders = space
       ? (zone === "personal" ? space.personalFolders : space.folders) || []
       : readFolders();
-    if (folders.some((folder) => folder.title === title)) {
+    const parentId = existing ? existing.parentId : parent;
+    if (
+      folders.some(
+        (folder) =>
+          folder.id !== existing?.id &&
+          folder.title === title &&
+          (folder.parentId || undefined) === (parentId || undefined),
+      )
+    ) {
       error.textContent = tr("已存在同名文件夹");
       return;
     }
@@ -310,6 +325,7 @@ function folderName(
         await organize(space, "folder", {
           name: title,
           folder: existing?.id,
+          parent: parentId,
           zone,
         });
         dlg.close();
@@ -324,7 +340,7 @@ function folderName(
         ? folders.map((folder) =>
             folder.id === existing.id ? { ...folder, title } : folder,
           )
-        : [...folders, { id: createId(), title }],
+        : [...folders, { id: createId(), title, parentId }],
     );
     draw();
     topbar();
@@ -508,17 +524,20 @@ function draw() {
       add.ariaHasPopup = "menu";
     }
     if (collapsed.has(label)) continue;
-    if (!fav)
-      for (const folder of folders) {
+    if (!fav) {
+      const visitedFolders = new Set<string>();
+      const drawFolder = (folder: WorkspaceFolder, parent: HTMLElement) => {
+        if (visitedFolders.has(folder.id)) return;
+        visitedFolders.add(folder.id);
         const group = document.createElement("div");
         const header = document.createElement("div");
         header.className = "folder-row";
         group.className = "folder-group";
         dropTarget(group, folder.id);
         group.append(header);
-        section.append(group);
+        parent.append(group);
         const expanded = !collapsed.has(folder.id);
-        const label = button(
+        const folderToggle = button(
           header,
           expanded ? ChevronDown : ChevronRight,
           folder.title,
@@ -528,8 +547,8 @@ function draw() {
             draw();
           },
         );
-        label.ariaExpanded = String(expanded);
-        label.querySelector("span")?.before(createElement(Folder));
+        folderToggle.ariaExpanded = String(expanded);
+        folderToggle.querySelector("span")?.before(createElement(Folder));
         const more = button(
           header,
           Ellipsis,
@@ -546,6 +565,11 @@ function draw() {
               ],
               [Pencil, tr("重命名文件夹"), () => folderName(folder)],
               [
+                FolderPlus,
+                tr("新建子文件夹"),
+                () => folderName(undefined, undefined, "collab", folder.id),
+              ],
+              [
                 Trash2,
                 tr("删除文件夹"),
                 () => {
@@ -555,12 +579,38 @@ function draw() {
                       (locale === "en" ? "”?" : "」？"),
                   );
                   const message = document.createElement("p");
-                  message.textContent = tr("文件夹内的文档将回到根目录。");
+                  message.textContent = tr(
+                    "文件夹及其中的所有子文件夹、文档都会被永久删除，无法恢复。",
+                  );
                   dlg.append(message);
-                  button(dlg, Trash2, tr("删除文件夹"), () => {
-                    saveFolders(
-                      readFolders().filter((item) => item.id !== folder.id),
+                  button(dlg, Trash2, tr("删除文件夹"), async () => {
+                    const currentFolders = readFolders();
+                    const doomed = new Set([folder.id]);
+                    let changed = true;
+                    while (changed) {
+                      changed = false;
+                      for (const item of currentFolders)
+                        if (
+                          !doomed.has(item.id) &&
+                          doomed.has(item.parentId || "")
+                        ) {
+                          doomed.add(item.id);
+                          changed = true;
+                        }
+                    }
+                    const affected = docs.filter(
+                      (doc) => doc.folderId && doomed.has(doc.folderId),
                     );
+                    saveFolders(
+                      currentFolders.filter((item) => !doomed.has(item.id)),
+                    );
+                    await flush();
+                    for (const doc of affected) await remove(doc.documentId);
+                    docs = docs.filter((doc) => !affected.includes(doc));
+                    if (current && affected.includes(current)) {
+                      if (docs.length) await open(docs[0]);
+                      else await create(fresh());
+                    }
                     dlg.close();
                     draw();
                     topbar();
@@ -576,10 +626,21 @@ function draw() {
           const children = document.createElement("div");
           children.className = "folder-documents";
           group.append(children);
+          for (const child of folders.filter(
+            (item) => item.parentId === folder.id,
+          ))
+            drawFolder(child, children);
           for (const d of docs.filter((doc) => doc.folderId === folder.id))
             drawDocument(children, d);
         }
-      }
+      };
+      for (const folder of folders.filter((item) => !item.parentId))
+        drawFolder(folder, section);
+      for (const folder of folders.filter(
+        (item) => !visitedFolders.has(item.id),
+      ))
+        drawFolder(folder, section);
+    }
     for (const d of arr) drawDocument(section, d);
   }
   const recent = Object.keys(localStorage)
@@ -720,6 +781,7 @@ function actions(d: Doc): any[][] {
 }
 import { attachPanelResize } from "./resize";
 import { attachOutline } from "./outline";
+import { installHorizontalScroll } from "./hscroll";
 let outlineButton: HTMLButtonElement;
 let roomTools:
   | {
@@ -914,6 +976,8 @@ function languageControl(parent: HTMLElement, compact = false) {
 }
 function topbar() {
   if (!current) return;
+  clearTools();
+  $("#top").classList.remove("tools-active");
   const dock = $("#dock");
   dock.hidden = readonly;
   $("main").classList.toggle("preview", readonly);
@@ -1423,6 +1487,79 @@ function load(folder = false) {
   f.click();
 }
 let importing = false;
+async function importCloud(
+  items: { doc: Doc; path: string }[],
+  pending: Map<string, Blob>,
+) {
+  const space = cloud;
+  if (!space || !account.name || !api) throw Error(tr("请先登录并打开工作区"));
+  const created: string[] = [];
+  try {
+    const folderIds = new Map<string, string>();
+    for (const folder of importFolders(items.map((item) => item.path))) {
+      const parentId = folder.parent
+        ? folderIds.get(folder.parent)
+        : undefined;
+      const existing = (cloud?.personalFolders || []).find(
+        (f) =>
+          f.title === folder.title && (f.parentId || undefined) === parentId,
+      );
+      if (existing) {
+        folderIds.set(folder.path, existing.id);
+        continue;
+      }
+      const result = await organize(space, "folder", {
+        name: folder.title,
+        parent: parentId,
+        zone: "personal",
+      });
+      if (!result.createdFolder) throw Error(tr("无法创建导入文件夹"));
+      folderIds.set(folder.path, result.createdFolder);
+    }
+    let first = "";
+    for (const { doc, path } of items) {
+      const y = blocksToYDoc(api.editor, doc.blocks, "document");
+      try {
+        y.getText("title").insert(0, doc.title || tr("无标题"));
+        y.getMap("meta").set("emoji", doc.emoji || "📄");
+        for (const key of check(doc)) {
+          const blob = pending.get(key);
+          if (blob) await addAsset(y, key, blob);
+        }
+        const headers: Record<string, string> = {
+          "Content-Type": "application/octet-stream",
+          "X-Space": space.id,
+          "X-Zone": "personal",
+        };
+        const folderId = folderIds.get(importDirectory(path));
+        if (folderId) headers["X-Folder"] = folderId;
+        const response = await fetch("/collab", {
+          method: "POST",
+          headers,
+          body: new Uint8Array(encodeStateAsUpdate(y)),
+        });
+        if (!response.ok)
+          throw Error(
+            response.status === 429
+              ? tr("导入过于频繁，请稍后重试")
+              : tr("无法导入文档"),
+          );
+        const saved = await response.json();
+        created.push(saved.id);
+        if (!first) first = saved.id;
+      } finally {
+        y.destroy();
+      }
+    }
+    if (!first) throw Error(tr("未找到 Markdown 文档"));
+    identify(await requestAccount("state"), space.id);
+    await switchView(first);
+  } catch (err) {
+    for (const id of created)
+      await organize(space, "deleteDoc", { doc: id }).catch(() => {});
+    throw err;
+  }
+}
 async function importFiles(entries: Entry[]) {
   if (!entries.length || importing || !api) return;
   importing = true;
@@ -1437,26 +1574,55 @@ async function importFiles(entries: Entry[]) {
       location.reload();
       return;
     }
+    const onlineImport = !!(accountEnabled && account.name && cloud);
     if (entries.length > 1 || !/[.](json|txt)$/i.test(file.name)) {
-      const result = await markdown(entries, api.editor);
+      const pending = new Map<string, Blob>();
+      const result = await markdown(
+        entries,
+        api.editor,
+        onlineImport
+          ? async (blob) => {
+              const key = "asset:" + createId();
+              pending.set(key, blob);
+              return key;
+            }
+          : undefined,
+      );
       if (result) {
         await flush();
-        const folders = readFolders();
-        let folder = folders.find(
-          (f) =>
-            f.title === tr("导入文档") ||
-            ["导入文档", "匯入文件", "Imported documents"].includes(f.title),
-        );
-        if (!folder) {
-          folder = {
-            id: createId(),
-            title: locale === "en" ? "Imported documents" : tr("导入文档"),
-          };
-          saveFolders([...folders, folder]);
+        if (onlineImport) {
+          await importCloud(result.items, pending);
+          notify(
+            tr("已导入") +
+              " " +
+              result.docs.length +
+              (result.missing.size
+                ? " · " + tr("图片缺失") + " " + result.missing.size
+                : ""),
+          );
+          return;
         }
-        collapsed.delete(folder.id);
-        for (const doc of result.docs) {
-          doc.folderId = folder.id;
+        const folders = readFolders();
+        const folderIds = new Map<string, string>();
+        for (const plan of importFolders(result.items.map((item) => item.path))) {
+          const parentId = plan.parent
+            ? folderIds.get(plan.parent)
+            : undefined;
+          let folder = folders.find(
+            (f) =>
+              f.title === plan.title && (f.parentId || undefined) === parentId,
+          );
+          if (!folder) {
+            folder = { id: createId(), title: plan.title, parentId };
+            folders.push(folder);
+          }
+          folderIds.set(plan.path, folder.id);
+        }
+        saveFolders(folders);
+        for (const item of result.items) {
+          const { doc } = item;
+          doc.folderId = folderIds.get(importDirectory(item.path));
+          if (doc.folderId) collapsed.delete(doc.folderId);
           check(doc);
         }
         await putImported(result.docs);
@@ -1476,18 +1642,27 @@ async function importFiles(entries: Entry[]) {
       }
     }
     let d: Doc;
+    const pending = new Map<string, Blob>();
     if (/\.zip$/i.test(file.name)) {
       const { doc, resources } = importBundle(
         new Uint8Array(await file.arrayBuffer()),
       );
       d = doc;
       const map = new Map<string, string>();
-      for (const [id, b] of resources)
-        map.set(
-          id,
-          await (audioType.test(b.type) ? uploadAudio : uploadImage)(b),
-        );
-      d = JSON.parse(JSON.stringify(d, (_, v) => map.get(v) || v));
+      if (onlineImport) {
+        for (const [id, b] of resources)
+          pending.set(
+            id,
+            imageType.test(b.type) ? await prepare(b).catch(() => b) : b,
+          );
+      } else {
+        for (const [id, b] of resources)
+          map.set(
+            id,
+            await (audioType.test(b.type) ? uploadAudio : uploadImage)(b),
+          );
+        d = JSON.parse(JSON.stringify(d, (_, v) => map.get(v) || v));
+      }
     } else if (/\.json$/i.test(file.name)) d = JSON.parse(await file.text());
     else
       d = fresh(
@@ -1501,12 +1676,19 @@ async function importFiles(entries: Entry[]) {
     });
     d = test.getJSON();
     test.destroy();
-    await create({
+    const prepared = {
       ...d,
       documentId: createId(),
       folderId: undefined,
       revision: 0,
-    });
+    };
+    if (onlineImport) {
+      await importCloud(
+        [{ doc: { ...prepared, emoji: prepared.emoji || "📄" }, path: entries[0].path }],
+        pending,
+      );
+      notify(tr("已导入") + " 1");
+    } else await create(prepared);
   } catch (e: any) {
     notify(tr("无法导入 · ") + e.message);
     draw();
@@ -1629,6 +1811,7 @@ type CloudDoc = {
   favorite?: boolean;
   id: string;
   title: string;
+  emoji?: string;
   zone: "personal" | "collab";
   mine: boolean;
   invitation?: boolean;
@@ -1654,6 +1837,7 @@ type Account = {
   spaces?: Space[];
   external?: CloudDoc[];
   selected?: string;
+  createdFolder?: string;
 };
 let onlineSelected = false,
   localManager = false;
@@ -1724,6 +1908,7 @@ async function createOnline(zone: "personal" | "collab" = "personal") {
     });
   const editor = api?.editor || temporary!.editor;
   const doc = blocksToYDoc(editor, [{ type: "paragraph" }], "document");
+  doc.getMap("meta").set("emoji", "📄");
   const bytes = new Uint8Array(encodeStateAsUpdate(doc));
   doc.destroy();
   temporary?.destroy();
@@ -1742,6 +1927,7 @@ async function createOnline(zone: "personal" | "collab" = "personal") {
 async function organize(space: Space, action: string, fields: object) {
   const result = await requestAccount(action, { space: space.id, ...fields });
   if (cloud?.id === space.id) identify(result, space.id);
+  return result;
 }
 function cloudList(box: HTMLElement) {
   if (!cloud) return;
@@ -1826,12 +2012,19 @@ function cloudList(box: HTMLElement) {
             .forEach((el) => el.classList.remove("folder-drop"));
         };
       }
-      button(
+      const link = button(
         row,
-        external || item.zone === "collab" ? Users : FileText,
+        external ? Users : null,
         item.title || tr("无标题"),
         () => switchView(item.id),
       );
+      if (!external) {
+        const icon = document.createElement("span");
+        icon.className = "doc-icon";
+        icon.textContent = item.emoji || "📄";
+        icon.setAttribute("aria-hidden", "true");
+        link.querySelector("span")?.before(icon);
+      }
       if (external) {
         const tag = document.createElement("small");
         tag.textContent = tr("外部");
@@ -2039,10 +2232,13 @@ function cloudList(box: HTMLElement) {
         );
         add.ariaHasPopup = "menu";
       }
-      for (const f of folders) {
+      const visitedFolders = new Set<string>();
+      const drawFolder = (f: WorkspaceFolder, parent: HTMLElement) => {
+        if (visitedFolders.has(f.id)) return;
+        visitedFolders.add(f.id);
         const wrap = document.createElement("div");
         wrap.className = "folder-group";
-        section.append(wrap);
+        parent.append(wrap);
         target(wrap, zone, f.id);
         const folder = group(wrap, f.id, f.title, true, zone);
         if (editable) {
@@ -2058,13 +2254,20 @@ function cloudList(box: HTMLElement) {
                   () => folderName(f, space, zone),
                 ],
                 [
+                  FolderPlus,
+                  tr("新建子文件夹"),
+                  () => folderName(undefined, space, zone, f.id),
+                ],
+                [
                   Trash2,
                   tr("删除文件夹"),
                   async () => {
                     if (
                       await ask(
                         tr("删除文件夹"),
-                        tr("文件夹内的文档将回到根目录。"),
+                        tr(
+                          "文件夹及其中的所有子文件夹、文档都会被永久删除，无法恢复。",
+                        ),
                         tr("删除"),
                       )
                     )
@@ -2083,12 +2286,18 @@ function cloudList(box: HTMLElement) {
           const children = document.createElement("div");
           children.className = "folder-documents";
           wrap.append(children);
+          for (const child of folders.filter((x) => x.parentId === f.id))
+            drawFolder(child, children);
           rows(
             children,
             items.filter((d) => d.folderId === f.id),
           );
         }
-      }
+      };
+      for (const f of folders.filter((x) => !x.parentId))
+        drawFolder(f, section);
+      for (const f of folders.filter((x) => !visitedFolders.has(x.id)))
+        drawFolder(f, section);
       rows(
         section,
         items.filter((d) => !folders.some((f) => f.id === d.folderId)),
@@ -2764,6 +2973,7 @@ async function boot() {
     dialog.show();
   };
   outlineButton = attachOutline($("#scroll"), $("#outline"));
+  installHorizontalScroll();
   attachPanelResize($(".shell > aside"), tr("调整侧栏宽度"), "right", 175, 400);
   attachPanelResize($("#outline"), tr("调整目录宽度"), "left", 155, 390);
   button($("#collapse"), ChevronsLeft, tr("收起侧栏"), toggle, true);
@@ -4364,7 +4574,8 @@ async function joinRoom(id: string, signal: AbortSignal) {
         ".recent-room.selected button:first-child",
       )) {
         row.title = row.ariaLabel = name(current);
-        row.querySelector("span")!.textContent = name(current);
+        const label = row.querySelector(".doc-icon + span, span:not(.doc-icon)");
+        if (label) label.textContent = name(current);
       }
       $("#top .room-name").textContent = name(current);
       document.title = name(current) + tr(" · 多人协作");

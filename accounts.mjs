@@ -81,6 +81,61 @@ export function accounts(dir, wss, rooms, sendMail) {
     }
     return u.layouts?.[spaceId] || { folders: [], locations: {} };
   }
+  function canDeleteDoc(u, spaceId, room) {
+    const rights = member(spaceId, u);
+    if (!rights || !room || room.space !== spaceId || room.deleted) return false;
+    return isPersonal(room)
+      ? room.createdBy === u.id && (rights.edit || rights.manage)
+      : rights.manage || (room.createdBy === u.id && rights.edit);
+  }
+  function discardDocs(u, spaceId, ids) {
+    const s = db.spaces[spaceId];
+    const unique = [...new Set(ids)];
+    for (const id of unique) {
+      const room = rooms.records[id];
+      if (!room || room.deleted || room.space !== spaceId) continue;
+      check(canDeleteDoc(u, spaceId, room), "文件夹内有其他成员创建的协作文档，只有空间所有者可以连同删除");
+    }
+    const gone = new Set();
+    for (const id of unique) {
+      const room = rooms.records[id];
+      if (!room || room.deleted || room.space !== spaceId) continue;
+      room.deleted = Date.now();
+      room.links = {};
+      gone.add(id);
+      if (s.locations) delete s.locations[id];
+      for (const account of Object.values(db.users))
+        if (account.layouts?.[spaceId]?.locations)
+          delete account.layouts[spaceId].locations[id];
+    }
+    if (gone.size) {
+      rooms.save();
+      for (const ws of wss.clients)
+        if (gone.has(ws.roomId)) {
+          ws.denied = true;
+          ws.close(4003, "document removed");
+        }
+    }
+  }
+  function canPlace(u, spaceId, zone, folderId) {
+    if (!member(spaceId, u)) return false;
+    if (!folderId) return true;
+    const layout =
+      zone === "personal" ? personalLayout(u, spaceId) : db.spaces[spaceId];
+    return !!layout.folders?.some((f) => f.id === folderId);
+  }
+  function place(u, spaceId, docId, zone, folderId) {
+    const room = rooms.records[docId];
+    if (!canPlace(u, spaceId, zone, folderId) || !room || room.space !== spaceId)
+      return false;
+    const layout =
+      zone === "personal" ? personalLayout(u, spaceId, true) : db.spaces[spaceId];
+    const locations = (layout.locations ??= {});
+    if (folderId) locations[docId] = folderId;
+    else delete locations[docId];
+    save();
+    return true;
+  }
   function view(u) {
     if (!u) return {};
     const spaces = Object.values(db.spaces)
@@ -115,6 +170,7 @@ export function accounts(dir, wss, rooms, sendMail) {
               return {
                 id,
                 title: r.title,
+                emoji: r.emoji || "📄",
                 zone,
                 mine: !!r.createdBy && r.createdBy === u.id,
                 folderId:
@@ -206,7 +262,8 @@ export function accounts(dir, wss, rooms, sendMail) {
       const b = JSON.parse(raw),
         a = b.action;
       let u = user(req),
-        selected;
+        selected,
+        createdFolder;
       const address = email(b.email),
         pass = typeof b.password === "string" ? b.password : "",
         name = clean(b.name);
@@ -359,29 +416,15 @@ export function accounts(dir, wss, rooms, sendMail) {
         else if (a === "deleteDoc") {
           const room = typeof b.doc === "string" && rooms.records[b.doc];
           const rights = s && member(s.id, u);
-          const personal = room && isPersonal(room);
-          const sharedOwner = !!room && room.createdBy === u.id;
           check(
             s &&
               rights &&
               room &&
               room.space === s.id &&
               !room.deleted &&
-              (personal
-                ? sharedOwner && (rights.edit || rights.manage)
-                : rights.manage || (sharedOwner && rights.edit)),
+              canDeleteDoc(u, s.id, room),
           );
-          room.deleted = Date.now();
-          room.links = {};
-          rooms.save();
-          if (s.locations) delete s.locations[b.doc];
-          if (u.layouts?.[s.id]?.locations)
-            delete u.layouts[s.id].locations[b.doc];
-          for (const ws of wss.clients)
-            if (ws.roomId === b.doc) {
-              ws.denied = true;
-              ws.close(4003, "document removed");
-            }
+          discardDocs(u, s.id, [b.doc]);
         } else if (
           a === "folder" ||
           a === "move" ||
@@ -410,6 +453,9 @@ export function accounts(dir, wss, rooms, sendMail) {
                 "未知文档区域",
               );
               room.visibility = b.zone;
+              if (b.zone === "collab" && u.layouts?.[s.id]?.locations)
+                delete u.layouts[s.id].locations[b.doc];
+              if (b.zone === "personal" && s.locations) delete s.locations[b.doc];
               rooms.save();
             }
           } else if (a === "folder") {
@@ -421,21 +467,61 @@ export function accounts(dir, wss, rooms, sendMail) {
             const locations = (layout.locations ??= {});
             if (b.remove) {
               check(folder);
-              layout.folders = folders.filter((f) => f !== folder);
-              for (const key in locations)
-                if (locations[key] === folder.id) delete locations[key];
+              const doomed = new Set([folder.id]);
+              let found = true;
+              while (found) {
+                found = false;
+                for (const f of folders)
+                  if (!doomed.has(f.id) && doomed.has(f.parentId)) {
+                    doomed.add(f.id);
+                    found = true;
+                  }
+              }
+              const affected = Object.keys(locations).filter((key) =>
+                doomed.has(locations[key]),
+              );
+              for (const id of affected) {
+                const room = rooms.records[id];
+                if (room && !room.deleted && room.space === s.id)
+                  check(
+                    canDeleteDoc(u, s.id, room),
+                    "文件夹内有其他成员创建的协作文档，只有空间所有者可以连同删除",
+                  );
+              }
+              for (const key of affected) delete locations[key];
+              discardDocs(u, s.id, affected);
+              layout.folders = folders.filter((f) => !doomed.has(f.id));
             } else {
               check(name && name.length <= 80, "请输入文件夹名称");
-              check(
-                !folders.some((f) => f !== folder && f.title === name),
-                "已存在同名文件夹",
-              );
               if (b.folder) {
                 check(folder);
+                check(
+                  !folders.some(
+                    (f) =>
+                      f !== folder &&
+                      (f.parentId || null) === (folder.parentId || null) &&
+                      f.title === name,
+                  ),
+                  "已存在同名文件夹",
+                );
                 folder.title = name;
               } else {
                 check(folders.length < 500);
-                folders.push({ id: token(), title: name });
+                const parentId = b.parent || undefined;
+                if (parentId)
+                  check(
+                    folders.some((f) => f.id === parentId),
+                    "上级文件夹不存在",
+                  );
+                check(
+                  !folders.some(
+                    (f) =>
+                      (f.parentId || undefined) === parentId && f.title === name,
+                  ),
+                  "已存在同名文件夹",
+                );
+                createdFolder = token();
+                folders.push({ id: createdFolder, title: name, parentId });
               }
             }
           } else {
@@ -454,6 +540,8 @@ export function accounts(dir, wss, rooms, sendMail) {
               check(folder);
               locations[b.doc] = folder.id;
             } else delete locations[b.doc];
+            if (docZone === "collab" && u.layouts?.[s.id]?.locations)
+              delete u.layouts[s.id].locations[b.doc];
           }
         } else if (a === "member") {
           check(s && s.creator === u.id);
@@ -516,7 +604,7 @@ export function accounts(dir, wss, rooms, sendMail) {
         save();
         revoke(() => false);
       }
-      res.end(JSON.stringify({ ...view(u), selected }));
+      res.end(JSON.stringify({ ...view(u), selected, createdFolder }));
     } catch (e) {
       res.writeHead(400).end(JSON.stringify({ error: e.message }));
     }
@@ -529,5 +617,5 @@ export function accounts(dir, wss, rooms, sendMail) {
       (s.admin || member(space, db.users[s.manager])?.manage)
     );
   }
-  return { user, handle, member, view, remember, recovered };
+  return { user, handle, member, view, remember, recovered, canPlace, place };
 }

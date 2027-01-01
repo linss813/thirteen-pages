@@ -1,10 +1,31 @@
 import { unzipSync } from "fflate";
 import { fresh } from "./seed";
-import { valid } from "../../packages/io";
+import { valid, type Doc } from "../../packages/io";
 import { uploadImage } from "../../packages/storage";
 import { tr } from "../../packages/i18n";
 import { prepare } from "./pictures";
 export type Entry = { path: string; file: File };
+export type ImportedFolder = { path: string; title: string; parent?: string };
+export function importDirectory(path: string) {
+  const parts = normalized(path).split("/");
+  parts.pop();
+  return parts.join("/");
+}
+export function importFolders(paths: string[]): ImportedFolder[] {
+  const folders = new Map<string, ImportedFolder>();
+  for (const raw of paths) {
+    const parts = normalized(raw).split("/");
+    parts.pop();
+    let parent: string | undefined;
+    for (const title of parts) {
+      const path = parent ? parent + "/" + title : title;
+      if (!folders.has(path))
+        folders.set(path, { path, title, parent });
+      parent = path;
+    }
+  }
+  return [...folders.values()];
+}
 const md = /\.(md|markdown|mdown)$/i;
 const picture = /\.(png|jpe?g|bmp|gif|webp|avif|ico|svg|heic|jfif|tiff?)$/i;
 function normalized(s: string) {
@@ -44,7 +65,13 @@ export async function dropped(data: DataTransfer) {
   for (const entry of entries) await visit(entry!);
   return files;
 }
-export async function markdown(entries: Entry[], editor: any) {
+export async function markdown(
+  entries: Entry[],
+  editor: any,
+  upload: (file: Blob) => Promise<string> = uploadImage,
+): Promise<
+  { docs: Doc[]; items: { doc: Doc; path: string }[]; missing: Set<string> } | undefined
+> {
   const files = new Map<string, File>();
   let total = 0,
     count = 0;
@@ -86,7 +113,8 @@ export async function markdown(entries: Entry[], editor: any) {
   }
   const assets = new Map<string, string>(),
     missing = new Set<string>();
-  const docs = [];
+  const docs: Doc[] = [],
+    items: { doc: Doc; path: string }[] = [];
   for (const [path, file] of files) {
     if (!md.test(path)) continue;
     const blocks = editor.tryParseMarkdownToBlocks(await file.text());
@@ -106,7 +134,7 @@ export async function markdown(entries: Entry[], editor: any) {
           const img = files.get(key);
           if (img && picture.test(key) && !assets.has(key)) {
             const image = await prepare(img).catch(() => undefined);
-            if (image) assets.set(key, await uploadImage(image));
+            if (image) assets.set(key, await upload(image));
           }
           if (assets.has(key)) b.props.url = assets.get(key);
           else {
@@ -120,8 +148,10 @@ export async function markdown(entries: Entry[], editor: any) {
       }
     }
     await walk(blocks);
-    docs.push(fresh(path.split("/").pop()!.replace(md, ""), "📄", blocks));
+    const doc = fresh(path.split("/").pop()!.replace(md, ""), "📄", blocks);
+    docs.push(doc);
+    items.push({ doc, path });
   }
   if (!docs.length) throw Error(tr("未找到 Markdown 文档"));
-  return { docs, missing };
+  return { docs, items, missing };
 }

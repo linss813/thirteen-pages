@@ -67,6 +67,8 @@ export function translateArticle(
     engine?.destroy();
     engine = undefined;
     dlg.remove();
+    const top = document.querySelector("#top");
+    top?.classList.toggle("tools-active", !!top.querySelector(".document-tools"));
   };
   let engine: any;
 
@@ -146,5 +148,7 @@ export function translateArticle(
     }
   };
   dlg.append(from, " → ", to, go, keep, out, close);
-  document.querySelector("#top")!.after(dlg);
+  const top = document.querySelector("#top")!;
+  top.append(dlg);
+  top.classList.add("tools-active");
 }

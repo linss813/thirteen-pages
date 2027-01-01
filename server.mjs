@@ -23,11 +23,22 @@ if (!process.env.INK_PUBLIC_URL && fs.existsSync(publicURLFile))
   process.env.INK_PUBLIC_URL = fs.readFileSync(publicURLFile, "utf8").trim();
 const config = deployment(process.env);
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+const metadata = (doc) => {
+  const emoji = doc.getMap("meta").get("emoji");
+  return {
+    title: doc.getText("title").toString().slice(0, 200),
+    emoji:
+      typeof emoji === "string" && emoji.trim()
+        ? emoji.slice(0, 32)
+        : "📄",
+  };
+};
 const save = (id, doc) => {
   const record = acl.records[id],
-    title = doc.getText("title").toString().slice(0, 200);
-  if (record && record.title !== title) {
+    { title, emoji } = metadata(doc);
+  if (record && (record.title !== title || record.emoji !== emoji)) {
     record.title = title;
+    record.emoji = emoji;
     acl.save();
   }
   const path = dir + "/" + id;
@@ -241,26 +252,34 @@ export const server = http.createServer(async (req, res) => {
     const owner = local ? undefined : auth.user(req);
     if (!local && !auth.member(space, owner)?.edit)
       return res.writeHead(403).end();
+    const zone = req.headers["x-zone"] === "collab" ? "collab" : "personal";
+    const folder =
+      typeof req.headers["x-folder"] === "string"
+        ? req.headers["x-folder"].trim()
+        : "";
+    if (!local && folder && !auth.canPlace(owner, space, zone, folder))
+      return res.writeHead(400).end();
     const id = randomBytes(24).toString("hex");
     save(id, doc);
+    const created = acl.create(
+      id,
+      false,
+      space,
+      metadata(doc).title,
+      creator,
+      owner?.id,
+      zone,
+    );
+    const record = acl.records[id];
+    record.emoji = metadata(doc).emoji;
+    acl.save();
+    if (!local && folder) auth.place(owner, space, id, zone, folder);
     res
       .writeHead(201, {
         "Cache-Control": "no-store",
         "Content-Type": "application/json",
       })
-      .end(
-        JSON.stringify(
-          acl.create(
-            id,
-            false,
-            space,
-            doc.getText("title").toString().slice(0, 200),
-            creator,
-            owner?.id,
-            req.headers["x-zone"] === "collab" ? "collab" : "personal",
-          ),
-        ),
-      );
+      .end(JSON.stringify(created));
   } catch {
     res.writeHead(400).end();
   } finally {
@@ -279,6 +298,23 @@ const wss = new WebSocketServer({
 const acl = accessControl(dir, wss);
 const auth = accounts(dir, wss, acl);
 acl.connect(auth);
+// Fill icon metadata for rooms created before icons were stored server-side.
+for (const [id, record] of Object.entries(acl.records)) {
+  if (record.deleted || !fs.existsSync(dir + "/" + id)) continue;
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, fs.readFileSync(dir + "/" + id));
+    const { emoji } = metadata(doc);
+    if (record.emoji !== emoji) {
+      record.emoji = emoji;
+      acl.save();
+    }
+  } catch {
+    // Unreadable legacy files keep the default icon and title.
+  } finally {
+    doc.destroy();
+  }
+}
 server.on("upgrade", (req, socket, head) => {
   const [path, query] = req.url.split("?");
   const key = /^\/collab\/([a-f0-9]{48})$/.exec(path)?.[1];

@@ -34,6 +34,26 @@ function language(id: string) {
   const key = (id || "text").trim().toLowerCase();
   return canonical.get(key) ?? key;
 }
+export const commentColors = { dark: "#9ccfc0", light: "#3f6b5f" };
+export function tuneCommentTheme(theme: any, color = commentColors.dark) {
+  const isComment = (scope: string) =>
+    scope === "comment" ||
+    scope.startsWith("comment.") ||
+    scope === "string.comment" ||
+    scope === "punctuation.definition.comment";
+  return {
+    ...theme,
+    tokenColors: (theme.tokenColors || []).map((rule: any) => {
+      const scopes = Array.isArray(rule.scope)
+        ? rule.scope
+        : typeof rule.scope === "string"
+          ? rule.scope.split(/[,\s]+/).filter(Boolean)
+          : [];
+      if (!scopes.some(isComment)) return rule;
+      return { ...rule, settings: { ...rule.settings, foreground: color } };
+    }),
+  };
+}
 export async function highlighter() {
   const [{ createBundledHighlighter }, { createJavaScriptRegexEngine }] =
     await Promise.all([
@@ -43,8 +63,18 @@ export async function highlighter() {
   const create = createBundledHighlighter({
     engine: () => createJavaScriptRegexEngine(),
     themes: {
-      "github-dark": () => import("shiki/themes/github-dark.mjs"),
-      "github-light": () => import("shiki/themes/github-light.mjs"),
+      "github-dark": async () => ({
+        default: tuneCommentTheme(
+          (await import("shiki/themes/github-dark.mjs")).default,
+          commentColors.dark,
+        ),
+      }),
+      "github-light": async () => ({
+        default: tuneCommentTheme(
+          (await import("shiki/themes/github-light.mjs")).default,
+          commentColors.light,
+        ),
+      }),
     },
     langs: {
       ...bundledLanguages,

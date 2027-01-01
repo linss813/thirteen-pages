@@ -90,6 +90,8 @@ export function findBar(editor: any, readonly: boolean) {
   function close() {
     highlights?.delete("ink-match");
     bar.remove();
+    const top = document.querySelector("#top");
+    top?.classList.toggle("tools-active", !!top.querySelector(".document-tools"));
   }
   action("×", close);
   bar.onkeydown = (e) => {
@@ -100,6 +102,8 @@ export function findBar(editor: any, readonly: boolean) {
       show(e.shiftKey ? -1 : 1);
     }
   };
-  document.querySelector("#top")!.after(bar);
+  const top = document.querySelector("#top")!;
+  top.append(bar);
+  top.classList.add("tools-active");
   query.focus();
 }

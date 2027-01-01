@@ -212,6 +212,10 @@ main {
   color: #868e9a;
   gap: 6px;
   margin-right: 7px;
+  width: 108px;
+  flex: none;
+  justify-content: flex-start;
+  font-variant-numeric: tabular-nums;
 }
 .save svg {
   color: inherit;
@@ -1029,9 +1033,32 @@ mark {
 }
 .note-pop button[type="submit"] {
   padding: 10px;
-  background: #356ee6;
+  background: #2563eb;
   color: white;
   border-radius: 8px;
+  box-shadow: 0 2px 7px #2563eb38;
+  transition:
+    background 0.14s,
+    box-shadow 0.14s,
+    transform 0.1s;
+}
+.note-pop button[type="submit"] svg {
+  color: currentColor;
+  stroke-width: 2.1;
+}
+.note-pop button[type="submit"]:not(:disabled):hover {
+  background: #1d4ed8;
+  color: white;
+}
+.note-pop button[type="submit"]:not(:disabled):active {
+  background: #1e40af;
+  transform: translateY(1px);
+}
+.note-pop button[type="submit"]:disabled {
+  background: #dbe7fb;
+  color: white;
+  box-shadow: none;
+  opacity: 1;
 }
 .note-pop button:disabled {
   opacity: 0.46;
@@ -2153,15 +2180,22 @@ body.guest-room .shell > aside {
     flex-basis: 100%;
   }
 }
+#top.tools-active > :not(.document-tools) {
+  display: none !important;
+}
 .document-tools {
   display: flex;
   align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 9px 12px;
-  background: #f7f9fd;
-  border-bottom: 1px solid #e5eaf3;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   color: #54647d;
   font-size: 13px;
 }
@@ -2171,11 +2205,34 @@ body.guest-room .shell > aside {
   background: white;
   color: #304362;
   border-radius: 7px;
-  padding: 6px 10px;
-  min-height: 32px;
+  padding: 5px 9px;
+  min-height: 31px;
 }
 .document-tools input {
-  width: clamp(90px, 15vw, 200px);
+  flex: 1 1 100px;
+  width: clamp(82px, 11vw, 180px);
+  min-width: 82px;
+}
+.document-tools button {
+  display: inline-flex;
+  flex: none;
+  white-space: nowrap;
+  justify-content: center;
+}
+.document-tools small {
+  flex: none;
+  min-width: 42px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.document-tools.article-translation section {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #63728a;
+  font-size: 12px;
 }
 .document-tools button:hover {
   background: #eaf0ff;
@@ -2188,6 +2245,12 @@ body.guest-room .shell > aside {
 .document-tools.article-translation button:first-of-type {
   background: #2865e5;
   color: white;
+}
+@media (max-width: 1000px) {
+  .save {
+    width: auto;
+    min-width: 0;
+  }
 }
 .translated-content h1 {
   margin: 20px 0;

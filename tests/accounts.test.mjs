@@ -49,7 +49,7 @@ test("membership, link scope, sender fallback, recovery and reset", async () => 
       email: "bob@example.org",
       password,
     });
-    const { id } = acl.create("a".repeat(48), false, space, "Demo");
+    let { id } = acl.create("a".repeat(48), false, space, "Demo");
     expect(Object.keys(acl.records[id].links)).toHaveLength(0);
     expect(
       (await other.post("folder", { space, name: "Not allowed" })).error,
@@ -66,8 +66,11 @@ test("membership, link scope, sender fallback, recovery and reset", async () => 
     ).toBe(true);
     expect(
       (await owner.post("folder", { space, folder, remove: true })).spaces[0]
-        .docs[0].folderId,
-    ).toBeUndefined();
+        .docs,
+    ).toHaveLength(0);
+    expect(acl.resolve(id, owner)).toBeUndefined();
+    expect(acl.resolve(id, other)).toBeUndefined();
+    id = acl.create("a".repeat(48), false, space, "Demo").id;
     const edit = "b".repeat(48);
     acl.records[id].links[edit] = { role: "editor" };
     expect(acl.resolve(edit, guest)).toBeUndefined();
