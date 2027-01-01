@@ -51,6 +51,12 @@ export const messages: Record<string, [string, string]> = {
   我加入的: ["我加入的", "Joined"],
   我创建的: ["我建立的", "Owned"],
   服务器存储: ["伺服器儲存", "Server storage"],
+  工作区: ["工作區", "Workspace"],
+  离线本地工作区: ["離線本機工作區", "Offline browser workspace"],
+  "登录后可使用服务器工作区。浏览器里的旧离线缓存不会出现在这里。": [
+    "登入後可使用伺服器工作區。瀏覽器裡的舊離線快取不會出現在這裡。",
+    "Sign in to use server workspaces. Old offline browser cache is never shown here.",
+  ],
   团队: ["團隊", "Team"],
   在线: ["線上", "Online"],
   新建在线文档: ["新增線上文件", "New online document"],

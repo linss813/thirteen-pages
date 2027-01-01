@@ -2233,3 +2233,71 @@ body.guest-room .shell > aside {
   height: 16px;
   margin: 0;
 }
+
+/* Workspace zones: personal documents and team collaboration */
+#docs .zone-group + .zone-group {
+  margin-top: 10px;
+  padding-top: 4px;
+  border-top: 1px solid #e7eaf0;
+}
+#docs .zone-group > .group {
+  margin-top: 12px;
+  color: #3f4e66;
+  font-weight: 600;
+}
+#docs .zone-count {
+  margin-inline-start: 2px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: #e8edf5;
+  color: #627089;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+#docs .collab-zone > .group {
+  color: #31569c;
+}
+#docs .collab-zone > .group .zone-count {
+  background: #e5edfc;
+  color: #315ab3;
+}
+#docs .zone-empty {
+  margin: 4px 8px 10px;
+  color: #8a94a3;
+  font-size: 12px;
+  line-height: 1.7;
+}
+#docs .favorite-mark {
+  flex: none;
+  color: #d49718;
+  font-size: 12px;
+  line-height: 1;
+}
+#docs .recent-room small + button {
+  flex: none;
+  width: 28px;
+  justify-content: center;
+  padding: 0;
+  opacity: 0;
+}
+#docs .recent-room:is(:hover, :focus-within, .selected) small + button {
+  opacity: 1;
+}
+@media (hover: none) {
+  #docs .recent-room small + button {
+    opacity: 1;
+  }
+}
+
+/* Server-backed apps expose only server workspaces in the switcher. */
+.ink-modal .storage-isolated-note {
+  margin: 2px 0 8px;
+  color: #596579;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.ink-modal .storage-account {
+  width: 100%;
+  justify-content: center;
+}

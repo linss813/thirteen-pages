@@ -238,7 +238,8 @@ export const server = http.createServer(async (req, res) => {
           "; Path=/collab; Max-Age=31536000; HttpOnly; SameSite=Lax" +
           (req.headers.origin.startsWith("https:") ? "; Secure" : ""),
       );
-    if (!local && !auth.member(space, auth.user(req))?.edit)
+    const owner = local ? undefined : auth.user(req);
+    if (!local && !auth.member(space, owner)?.edit)
       return res.writeHead(403).end();
     const id = randomBytes(24).toString("hex");
     save(id, doc);
@@ -255,6 +256,8 @@ export const server = http.createServer(async (req, res) => {
             space,
             doc.getText("title").toString().slice(0, 200),
             creator,
+            owner?.id,
+            req.headers["x-zone"] === "collab" ? "collab" : "personal",
           ),
         ),
       );

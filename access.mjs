@@ -19,7 +19,15 @@ export function accessControl(dir, wss) {
     fs.writeFileSync(file + ".tmp", JSON.stringify(records), { mode: 0o600 });
     fs.renameSync(file + ".tmp", file);
   }
-  function create(id, legacy = false, space, title, creator) {
+  function create(
+    id,
+    legacy = false,
+    space,
+    title,
+    creator,
+    createdBy,
+    visibility = "personal",
+  ) {
     const owner = token(),
       edit = legacy ? id : token();
     records[id] = {
@@ -27,6 +35,12 @@ export function accessControl(dir, wss) {
       creator,
       space,
       title,
+      ...(space && createdBy
+        ? {
+            createdBy,
+            visibility: visibility === "collab" ? "collab" : "personal",
+          }
+        : {}),
       links: space
         ? {}
         : {
@@ -56,18 +70,49 @@ export function accessControl(dir, wss) {
     const { room, id, link } = entry,
       u = accounts.user(req),
       m = accounts.member(room.space, u);
+    // Online documents created after the personal/collaboration split start
+    // private. Older workspace documents keep their workspace-wide access.
+    const personal = Boolean(
+      room.space &&
+        room.createdBy &&
+        room.visibility === "personal",
+    );
+    const docOwner = Boolean(u && room.createdBy && room.createdBy === u.id);
+    const visibleMember = m && (!personal || docOwner) ? m : undefined;
     const localOwner =
       room.creator && key === id && room.creator === browserKey(req);
-    const manage =
-      localOwner || m?.manage || accounts.recovered(req, id, room.space);
     if (room.deleted) return;
+    if (personal && !localOwner && !docOwner) {
+      // A private document is never exposed by a guessed document id or by
+      // membership. Only the owner, or someone the owner explicitly invited
+      // with a separate link, can open it.
+      if (key === id || !link) return;
+      if (!u && (link.login ?? true)) return;
+      return {
+        id,
+        role: u || link.login === false ? link.role : "viewer",
+        manage: false,
+        space: undefined,
+        owner: false,
+        visibility: "personal",
+        exportable:
+          (!!u || link.login === false) && link.exportable !== false,
+      };
+    }
+    const manage = Boolean(
+      localOwner ||
+        (visibleMember &&
+          (visibleMember.manage ||
+            (personal && docOwner && visibleMember.edit))) ||
+        (!personal && accounts.recovered(req, id, room.space)),
+    );
     if (!u && !manage && (link?.login ?? Boolean(room.space))) return;
-    if (!link && !m && !manage) return;
+    if (!link && !visibleMember && !manage) return;
     const role = localOwner
       ? "owner"
-      : m
-        ? m.edit
-          ? manage
+      : visibleMember
+        ? visibleMember.edit
+          ? visibleMember.manage || (personal && docOwner)
             ? "owner"
             : "editor"
           : "viewer"
@@ -77,11 +122,13 @@ export function accessControl(dir, wss) {
     return {
       id,
       role,
-      manage: !!manage,
-      space: m ? room.space : undefined,
+      manage,
+      space: visibleMember ? room.space : undefined,
+      owner: docOwner,
+      visibility: personal ? "personal" : room.space ? "collab" : undefined,
       exportable:
-        !!manage ||
-        !!m ||
+        manage ||
+        !!visibleMember ||
         (!!(u || room.creator || link?.login === false) &&
           !!link &&
           link.exportable !== false),
@@ -153,6 +200,8 @@ export function accessControl(dir, wss) {
         local: !!records[id].creator,
         manage: access.manage,
         space: access.space,
+        owner: access.owner,
+        visibility: access.visibility,
         account: accounts.view(u),
         role,
         exportable: access.exportable !== false,

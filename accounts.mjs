@@ -72,12 +72,22 @@ export function accounts(dir, wss, rooms, sendMail) {
     const s = db.spaces[id];
     return u && s?.members?.[u.id];
   }
+  const isPersonal = (r) =>
+    Boolean(r.space && r.createdBy && r.visibility === "personal");
+  function personalLayout(u, spaceId, create = false) {
+    if (create) {
+      u.layouts ??= {};
+      u.layouts[spaceId] ??= { folders: [], locations: {} };
+    }
+    return u.layouts?.[spaceId] || { folders: [], locations: {} };
+  }
   function view(u) {
     if (!u) return {};
     const spaces = Object.values(db.spaces)
       .filter((s) => member(s.id, u))
       .map((s) => {
         const owner = s.creator === u.id;
+        const layout = personalLayout(u, s.id);
         return {
           id: s.id,
           name: s.name,
@@ -92,15 +102,28 @@ export function accounts(dir, wss, rooms, sendMail) {
               }))
             : [],
           folders: s.folders || [],
+          personalFolders: layout.folders || [],
           docs: Object.entries(rooms.records)
-            .filter(([, r]) => !r.deleted && r.space === s.id)
-            .map(([id, r]) => ({
-              id,
-              title: r.title,
-              folderId: s.locations?.[id],
-              favorite: u.favorites?.includes(id),
-              shared: Object.keys(r.links).length > 0,
-            })),
+            .filter(
+              ([, r]) =>
+                !r.deleted &&
+                r.space === s.id &&
+                (!isPersonal(r) || r.createdBy === u.id),
+            )
+            .map(([id, r]) => {
+              const zone = isPersonal(r) ? "personal" : "collab";
+              return {
+                id,
+                title: r.title,
+                zone,
+                mine: !!r.createdBy && r.createdBy === u.id,
+                folderId:
+                  zone === "personal"
+                    ? layout.locations?.[id]
+                    : s.locations?.[id],
+                favorite: u.favorites?.includes(id),
+              };
+            }),
         };
       });
     return {
@@ -110,8 +133,20 @@ export function accounts(dir, wss, rooms, sendMail) {
       spaces: spaces.sort((a, b) => Number(b.owner) - Number(a.owner)),
       external: Object.keys(u.links || {}).flatMap((key) => {
         const entry = rooms.find(key);
-        return entry?.link && !member(entry.room.space, u)
-          ? [{ id: key, title: entry.room.title }]
+        if (!entry?.link) return [];
+        const privateInvite =
+          isPersonal(entry.room) && entry.room.createdBy !== u.id;
+        return !member(entry.room.space, u) || privateInvite
+          ? [
+              {
+                id: key,
+                title: entry.room.title,
+                zone: isPersonal(entry.room) ? "personal" : "collab",
+                mine: false,
+                invitation: true,
+                role: entry.link.role,
+              },
+            ]
           : [];
       }),
     };
@@ -323,33 +358,70 @@ export function accounts(dir, wss, rooms, sendMail) {
         if (a === "space") selected = newSpace(u, name);
         else if (a === "deleteDoc") {
           const room = typeof b.doc === "string" && rooms.records[b.doc];
+          const rights = s && member(s.id, u);
+          const personal = room && isPersonal(room);
+          const sharedOwner = !!room && room.createdBy === u.id;
           check(
             s &&
-              member(s.id, u)?.manage &&
+              rights &&
               room &&
               room.space === s.id &&
-              !room.deleted,
+              !room.deleted &&
+              (personal
+                ? sharedOwner && (rights.edit || rights.manage)
+                : rights.manage || (sharedOwner && rights.edit)),
           );
           room.deleted = Date.now();
           room.links = {};
           rooms.save();
           if (s.locations) delete s.locations[b.doc];
+          if (u.layouts?.[s.id]?.locations)
+            delete u.layouts[s.id].locations[b.doc];
           for (const ws of wss.clients)
             if (ws.roomId === b.doc) {
               ws.denied = true;
               ws.close(4003, "document removed");
             }
-        } else if (a === "folder" || a === "move" || a === "favorite") {
+        } else if (
+          a === "folder" ||
+          a === "move" ||
+          a === "favorite" ||
+          a === "zone"
+        ) {
           const rights = s && member(s.id, u);
           check(rights);
-          const folders = (s.folders ??= []);
-          const folder = folders.find((f) => f.id === b.folder);
-          const locations = (s.locations ??= {});
-          if (a === "folder") {
+          const zone = b.zone === "personal" ? "personal" : "collab";
+          if (a === "favorite" || a === "zone") {
+            const room = typeof b.doc === "string" && rooms.records[b.doc];
+            check(room && room.space === s.id && !room.deleted);
+            check(!isPersonal(room) || room.createdBy === u.id);
+            if (a === "favorite") {
+              const ids = new Set(u.favorites);
+              if (b.enabled === true) ids.add(b.doc);
+              else ids.delete(b.doc);
+              u.favorites = [...ids];
+            } else {
+              check(
+                room.createdBy === u.id && (rights.edit || rights.manage),
+                "只有分享者可以更改文档区域",
+              );
+              check(
+                b.zone === "personal" || b.zone === "collab",
+                "未知文档区域",
+              );
+              room.visibility = b.zone;
+              rooms.save();
+            }
+          } else if (a === "folder") {
             check(rights.edit || rights.manage);
+            const layout =
+              zone === "personal" ? personalLayout(u, s.id, true) : s;
+            const folders = (layout.folders ??= []);
+            const folder = folders.find((f) => f.id === b.folder);
+            const locations = (layout.locations ??= {});
             if (b.remove) {
               check(folder);
-              s.folders = folders.filter((f) => f !== folder);
+              layout.folders = folders.filter((f) => f !== folder);
               for (const key in locations)
                 if (locations[key] === folder.id) delete locations[key];
             } else {
@@ -367,21 +439,21 @@ export function accounts(dir, wss, rooms, sendMail) {
               }
             }
           } else {
-            check(
-              typeof b.doc === "string" && rooms.records[b.doc]?.space === s.id,
+            check(rights.edit || rights.manage);
+            const room = typeof b.doc === "string" && rooms.records[b.doc];
+            check(room && room.space === s.id && !room.deleted);
+            const docZone = isPersonal(room) ? "personal" : "collab";
+            if (docZone === "personal") check(room.createdBy === u.id);
+            const layout =
+              docZone === "personal" ? personalLayout(u, s.id, true) : s;
+            const folder = (layout.folders || []).find(
+              (f) => f.id === b.folder,
             );
-            if (a === "favorite") {
-              const ids = new Set(u.favorites);
-              if (b.enabled === true) ids.add(b.doc);
-              else ids.delete(b.doc);
-              u.favorites = [...ids];
-            } else {
-              check(rights.edit || rights.manage);
-              if (b.folder) {
-                check(folder);
-                locations[b.doc] = folder.id;
-              } else delete locations[b.doc];
-            }
+            const locations = (layout.locations ??= {});
+            if (b.folder) {
+              check(folder);
+              locations[b.doc] = folder.id;
+            } else delete locations[b.doc];
           }
         } else if (a === "member") {
           check(s && s.creator === u.id);
