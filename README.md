@@ -9,18 +9,38 @@ TypeScript 块编辑器 SDK 与在线与本地工作区。独立页面与嵌入�
 - 在标题栏直接改名。Ctrl/⌘ + F 查找正文，编辑者可单项或全部替换。侧栏搜索支持在线文档标题和正文。
 - 在「更多 → 翻译文章」切换原文和译文。简繁转换在本机运行，其他语种依赖浏览器内置翻译和语言包。原文和代码不会改写。允许导出时可保存译文副本。
 
-[下载便携版和 SDK](https://github.com/linss813/thirteen-pages/releases/tag/v0.2) · [SDK 接入](docs/sdk.md)
+[下载桌面版和 SDK](https://github.com/linss813/thirteen-pages/releases/tag/v0.2) · [SDK 接入](docs/sdk.md)
 
 | 文件 | 使用方式 |
 | --- | --- |
-| ThirteenPages-0.2-win32-x64.zip | Windows x64，解压后运行 Thirteen Pages.exe |
-| ThirteenPages-0.2-darwin-arm64.zip | Apple 芯片 Mac，解压后打开 Thirteen Pages.app |
-| ThirteenPages-0.2-darwin-x64.zip | Intel Mac，解压后打开 Thirteen Pages.app |
+| ThirteenPages-0.2-win32-x64-setup.exe | Windows x64 安装版，运行安装程序 |
+| ThirteenPages-0.2-win32-x64.zip | Windows x64 便携版，解压后运行 Thirteen Pages.exe |
+| ThirteenPages-0.2-darwin-arm64.dmg | Apple 芯片 Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
+| ThirteenPages-0.2-darwin-arm64.zip | Apple 芯片 Mac 便携版，解压后打开 Thirteen Pages.app |
+| ThirteenPages-0.2-darwin-x64.dmg | Intel Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
+| ThirteenPages-0.2-darwin-x64.zip | Intel Mac 便携版，解压后打开 Thirteen Pages.app |
 | inkleaf-0.2.0.tgz | 安装到前端项目，包含 ESM 入口与类型声明 |
 
-便携版已包含运行环境。将整个目录解压到可写位置，保留所有配套文件。测试版未做 Windows 发行签名或 Apple 公证，系统可能提示无法验证。可用发行页的 SHA256SUMS.txt 校验文件。
+便携版已包含运行环境。将整个目录解压到可写位置，保留所有配套文件。Windows 安装程序按当前用户安装，无需管理员权限，会创建开始菜单和桌面快捷方式，并可在「设置 → 应用」或安装目录的 Uninstall.exe 卸载。macOS 安装版将应用拖入「应用程序」即可，需在系统设置中为未公证应用允许打开。测试版未做 Windows 发行签名或 Apple 公证，系统可能提示无法验证；可用发行页的 SHA256SUMS.txt 校验文件。
 
-首次启动会在程序旁创建 `ThirteenPagesData`。移动前先退出程序，连同数据目录一起移动。升级时保留此目录，勿将个人数据随软件分发。桌面版使用本机 18713 端口，协作链接限本机使用。跨设备协作请使用下文的在线服务。桌面版与浏览器的文档库相互独立，可通过完整文档包迁移。
+便携版首次启动会在程序旁创建 `ThirteenPagesData`，移动前先退出程序，连同数据目录一起移动。安装版首次启动会在当前用户的应用数据目录创建 `ThirteenPagesData`：macOS 为 `~/Library/Application Support/ThirteenPagesData`，Windows 为 `%APPDATA%\ThirteenPagesData`。卸载不会删除该目录；升级请保留它，勿将个人数据随软件分发。
+
+首次启动若还没有配置，会显示设置页，可填写服务器地址连接在线工作区，或选择仅本机使用。已经使用旧版便携版且存在本机文档的用户继续使用本机模式，原有数据不会移动。仅本机模式使用内嵌的本机服务（`127.0.0.1:18713`，协作链接限本机访问），文档保存在本地 `rooms`；连接服务器模式从所填站点加载在线工作区，账号、文档和协作者权限保存在该服务器，可跨设备协作。两种模式的文档库相互独立，可通过完整文档包迁移。
+
+官方在线服务地址是 `https://luenote.luen0511.com`。连接自建服务器时，填写部署者配置的站点来源，即设置 `INK_PUBLIC_URL` 的地址；它应与浏览器访问十三页所用的 HTTPS 域名一致，只填协议、域名和可选端口，不带路径或末尾斜杠。设置页会提示当前地址，已经连接后也可从 macOS 菜单「十三页 → 服务器设置…」（⌘,）或 Windows 菜单「文件 → 服务器设置…」（Ctrl+,）打开。保存后程序会自动重启并加载所选模式；无法连接时会回到设置页并保留地址供修改。
+
+也可以在退出程序后，直接编辑数据目录里的 `server.txt`。文件中只有一行有效内容：服务器地址，或写 `local` 表示仅本机使用；空行和以 `#` 开头的注释会被忽略。例如：
+
+```text
+https://luenote.luen0511.com
+```
+
+```text
+# 仅本机使用
+local
+```
+
+手动编辑后重新启动程序生效。地址必须以 `http://` 或 `https://` 访问；未写协议的普通域名会按 `https://` 处理，`localhost`、`127.0.0.1` 和 `[::1]` 默认使用 `http://`。粘贴具体文章链接时只保留来源地址。证书错误、拼写错误或格式错误的 `server.txt` 会在设置页提示，不会静默改用本机模式；设置页的「打开配置文件夹」可定位该文件。安装版与便携版使用同一套设置方式，只是数据目录不同。
 
 ### 写作与分享
 
@@ -31,12 +51,14 @@ TypeScript 块编辑器 SDK 与在线与本地工作区。独立页面与嵌入�
 
 ### 构建发行文件
 
-在 macOS 上完成下文的依赖安装与构建后执行以下命令。打包脚本下载并校验 Electron 运行时，产物位于 `dist/release`。
+在 macOS 上完成下文的依赖安装与构建后，安装 NSIS（`brew install nsis`，也可用环境变量 `INK_MAKENSIS` 指向 makensis），再执行以下命令。打包脚本下载并校验 Electron 运行时，同时生成便携版和安装版，产物位于 `dist/release`。
 
 ```sh
 node desktop/package.mjs
 npm pack --pack-destination dist/release
 ```
+
+上面的命令构建 Windows x64 与 macOS Intel / Apple 芯片三个平台。只重建某个平台可运行 `node desktop/package.mjs darwin-arm64`（也支持 `darwin-x64`、`win32-x64`）；加 `--portable-only` 则只生成便携 ZIP。每个平台生成便携 ZIP，Windows 还会生成 NSIS 安装程序 `-setup.exe`，macOS 生成包含应用程序和「应用程序」替身的 DMG。macOS 安装版与便携版使用不同的数据位置标记，打包脚本会分别构建，不能直接互换。
 
 ## 本地运行
 
