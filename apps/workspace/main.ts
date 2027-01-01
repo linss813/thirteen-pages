@@ -2032,6 +2032,15 @@ function cloudList(box: HTMLElement) {
     );
     toggle.ariaExpanded = String(expanded);
     if (folder) toggle.querySelector("span")?.before(createElement(Folder));
+    else if (zone) {
+      const icon = createElement(zone === "personal" ? Lock : Users);
+      icon.classList.add(
+        "zone-icon",
+        zone === "personal" ? "zone-icon-personal" : "zone-icon-collab",
+      );
+      icon.setAttribute("aria-hidden", "true");
+      toggle.querySelector("span")?.before(icon);
+    }
     return { head, expanded, toggle };
   }
   function rows(parent: HTMLElement, items: CloudDoc[], external = false) {
@@ -2254,7 +2263,7 @@ function cloudList(box: HTMLElement) {
             menu(add, [
               [
                 Lock,
-                tr("新建个人文档（仅自己可见）"),
+                tr("新建个人文档"),
                 () => createOnline("personal"),
               ],
               [FolderPlus, tr("新建文件夹"), () => folderName(undefined, space, zone)],

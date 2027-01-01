@@ -94,6 +94,16 @@ try {
   const collab = page.locator("#docs .collab-zone");
   await collab.locator(`.recent-room[data-room="${collabId}"]`).waitFor();
   await collab.waitFor();
+  assert.equal(
+    await personal.locator(":scope > .group > button:first-child svg.zone-icon-personal").count(),
+    1,
+    "the personal heading has a lock icon",
+  );
+  assert.equal(
+    await collab.locator(":scope > .group > button:first-child svg.zone-icon-collab").count(),
+    1,
+    "the collaboration heading has a members icon",
+  );
   assert(!(await page.locator("body").innerText()).includes(cacheTitle));
 
   // The primary new-document action and the collaboration zone create a
@@ -116,10 +126,15 @@ try {
   // Creating from the personal zone always creates a private document. It
   // cannot silently create a shared collaboration document.
   await personal.locator(".group button").last().click();
-  const newPrivate = page.getByTitle("新建个人文档（仅自己可见）", {
+  const newPrivate = page.getByTitle("新建个人文档", {
     exact: true,
   });
   await newPrivate.waitFor();
+  assert.equal(
+    (await newPrivate.innerText()).trim(),
+    "新建个人文档",
+    "the personal-document action has no redundant visibility suffix",
+  );
   await page.evaluate(() => {
     window.__privateLoadingTexts = [];
     new MutationObserver(() => {

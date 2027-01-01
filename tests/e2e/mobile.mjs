@@ -88,6 +88,16 @@ try {
   // On a phone the document list lives in a drawer.
   await page.locator("#top > button").first().click();
   await personal.waitFor({ state: "visible" });
+  assert.equal(
+    await personal.locator(":scope > .group > button:first-child svg.zone-icon-personal").count(),
+    1,
+    "the personal heading has a lock icon",
+  );
+  assert.equal(
+    await collab.locator(":scope > .group > button:first-child svg.zone-icon-collab").count(),
+    1,
+    "the collaboration heading has a members icon",
+  );
   await personal.locator(".group button").last().click();
   assert.equal(
     await page.locator("#dropdown").getByTitle("新建协作文档").count(),
@@ -95,8 +105,13 @@ try {
   );
   const createPrivate = page
     .locator("#dropdown")
-    .getByTitle("新建个人文档（仅自己可见）", { exact: true });
+    .getByTitle("新建个人文档", { exact: true });
   assert(await createPrivate.isVisible());
+  assert.equal(
+    (await createPrivate.innerText()).trim(),
+    "新建个人文档",
+    "the phone action omits the redundant visibility suffix",
+  );
   await createPrivate.click();
   await page.waitForFunction(
     (previous) => history.state?.room && history.state.room !== previous,

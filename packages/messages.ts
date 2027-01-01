@@ -288,10 +288,6 @@ export const messages: Record<string, [string, string]> = {
   新建文档: ["新建文件", "New document"],
   新建协作文档: ["新建協作文件", "New shared document"],
   新建个人文档: ["新建個人文件", "New private document"],
-  "新建个人文档（仅自己可见）": [
-    "新建個人文件（僅自己可見）",
-    "New private document (only you)",
-  ],
   "协作文档位于协作区，空间成员都可以查看；个人文档仅自己可见。": [
     "協作文件位於協作區，空間成員都可以查看；個人文件僅自己可見。",
     "Shared documents live in the Shared area and are visible to everyone in this space. Private documents are visible only to you.",
