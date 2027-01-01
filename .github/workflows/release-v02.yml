@@ -22,30 +22,18 @@ jobs:
           pnpm install --frozen-lockfile
       - name: Build and test
         run: |
-          brew install nsis
           pnpm test
           pnpm build
           node desktop/package.mjs
           pnpm pack --pack-destination dist/release
           cd dist/release
-          test -f ThirteenPages-0.2-win32-x64-setup.exe
           for file in *.zip; do unzip -tq "$file"; done
-          for file in *.dmg; do hdiutil verify "$file"; done
-          shasum -a 256 *.tgz *.zip *.dmg *.exe > SHA256SUMS.txt
+          shasum -a 256 *.tgz *.zip > SHA256SUMS.txt
       - name: Publish preview
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist/release
-          NOTES='在线工作区、按链接控制登录与编辑、全文搜索、Ctrl/Cmd+F 查找替换、原位翻译及副本。包含 Windows x64 与 macOS Intel / Apple Silicon 的便携版和安装版（Windows NSIS、macOS DMG），以及 SDK。桌面版首次启动可选择连接服务器或仅本机使用，也可稍后在设置中切换；首次启动前可编辑数据目录的 server.txt。macOS 使用临时签名，未公证；Windows 测试版未做发行签名。'
-          if gh release view v0.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # v0.2 is already public: replace the packages in place and update
-            # its notes instead of failing because the release already exists.
-            gh release upload v0.2 *.zip *.dmg *.exe *.tgz SHA256SUMS.txt \
-              --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit v0.2 --repo "$GITHUB_REPOSITORY" \
-              --prerelease --title '十三页 v0.2' --notes "$NOTES"
-          else
-            gh release create v0.2 *.zip *.dmg *.exe *.tgz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" --prerelease --title '十三页 v0.2' --notes "$NOTES"
-          fi
+          gh release create v0.2 *.zip *.tgz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title '十三页 v0.2' \
+            --notes '在线工作区、按链接控制登录与编辑、全文搜索、Ctrl/Cmd+F 查找替换、原位翻译及副本。包含 Windows x64 和 macOS Intel / Apple Silicon 便携版，以及 SDK。macOS 使用临时签名，未公证。'
