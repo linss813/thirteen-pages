@@ -266,9 +266,9 @@ export function guide() {
     {
       type: "linkCard",
       props: {
-        url: "https://developer.mozilla.org/",
-        title: "MDN Web Docs",
-        description: "HTML · CSS · JavaScript",
+        url: "https://luen0511.com/",
+        title: "luen0511.com",
+        description: "十三页",
       },
     },
     h(t("嵌入 HTML", "嵌入 HTML", "Embedded HTML")),

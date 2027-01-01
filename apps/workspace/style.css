@@ -2180,71 +2180,172 @@ body.guest-room .shell > aside {
     flex-basis: 100%;
   }
 }
-#top.tools-active > :not(.document-tools) {
-  display: none !important;
-}
 .document-tools {
+  position: absolute;
+  top: 16px;
+  left: 18px;
+  z-index: 135;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: min(304px, calc(100% - 36px));
+  padding: 14px;
+  border: 1px solid rgba(215, 224, 238, 0.9);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 14px 38px rgba(35, 55, 88, 0.16), 0 2px 8px rgba(35, 55, 88, 0.07);
+  backdrop-filter: blur(14px);
+  color: #41516a;
+  font-size: 13px;
+  animation: tool-arrive 0.16s ease-out;
+}
+@keyframes tool-arrive {
+  from { opacity: 0; transform: translateY(-5px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.document-tools .tool-head {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  flex: 1 1 auto;
-  flex-wrap: nowrap;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 0;
-  overflow-x: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  color: #54647d;
-  font-size: 13px;
+  gap: 10px;
+  min-height: 26px;
+  padding-right: 28px;
+}
+.document-tools .tool-head strong {
+  color: #24344f;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+.document-tools .tool-count {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: #f0f4fa;
+  color: #6b7a91;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .document-tools :is(button, select, input) {
   font: inherit;
-  border: 1px solid #dae2ee;
-  background: white;
+  border: 1px solid #dce4ef;
+  background: #fff;
   color: #304362;
-  border-radius: 7px;
-  padding: 5px 9px;
-  min-height: 31px;
+  border-radius: 9px;
+  box-sizing: border-box;
 }
 .document-tools input {
-  flex: 1 1 100px;
-  width: clamp(82px, 11vw, 180px);
-  min-width: 82px;
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  height: 35px;
+  padding: 6px 10px;
+  outline: none;
+  box-shadow: inset 0 1px 2px rgba(30, 50, 80, 0.03);
+}
+.document-tools input:focus,
+.document-tools select:focus {
+  border-color: #7ba4f4;
+  box-shadow: 0 0 0 3px rgba(63, 118, 232, 0.12);
 }
 .document-tools button {
   display: inline-flex;
-  flex: none;
+  align-items: center;
   white-space: nowrap;
   justify-content: center;
-}
-.document-tools small {
-  flex: none;
-  min-width: 42px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-.document-tools.article-translation section {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #63728a;
-  font-size: 12px;
+  min-height: 32px;
+  padding: 5px 10px;
+  cursor: pointer;
+  background: #f7f9fc;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 .document-tools button:hover {
-  background: #eaf0ff;
+  background: #eaf1ff;
+  border-color: #b9cef7;
   color: #245bce;
+}
+.document-tools .tool-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 27px;
+  height: 27px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #8090a7;
+  font-size: 19px;
+  line-height: 1;
+}
+.document-tools .tool-close:hover {
+  background: #eef2f7;
+  color: #334868;
 }
 .document-tools button[hidden],
 .document-tools section:empty {
-  display: none;
+  display: none !important;
 }
-.document-tools.article-translation button:first-of-type {
-  background: #2865e5;
-  color: white;
+.document-tools.article-translation {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: min(326px, calc(100% - 36px));
+  gap: 9px;
+}
+.document-tools.article-translation .tool-head {
+  padding-right: 30px;
+}
+.document-tools .tool-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #728097;
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.document-tools .tool-field select {
+  width: 100%;
+  height: 34px;
+  padding: 5px 9px;
+  outline: none;
+  background: #fbfcfe;
+}
+.document-tools.article-translation > button:not(.tool-close) {
+  width: 100%;
+  min-height: 35px;
+  justify-content: center;
+  font-weight: 600;
+}
+.document-tools.article-translation > button:first-of-type {
+  border-color: #3a73e8;
+  background: linear-gradient(180deg, #3472eb, #2660dd);
+  color: #fff;
+  box-shadow: 0 3px 9px rgba(39, 100, 226, 0.22);
+}
+.document-tools.article-translation > button:first-of-type:hover {
+  background: #2158d1;
+  color: #fff;
+}
+.document-tools.article-translation > button:not(.tool-close):disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+.document-tools.article-translation section {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #f4f7fb;
+  color: #63728a;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .document-tools { animation: none; }
 }
 @media (max-width: 1000px) {
   .save {

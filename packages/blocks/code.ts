@@ -137,6 +137,7 @@ const colors = {
   gold: tr("黄色"),
   pink: tr("粉色"),
 };
+const enterBound = new WeakSet<object>();
 export function codeSpec() {
   const base = defaultBlockSpecs.codeBlock;
   return {
@@ -164,6 +165,36 @@ export function codeSpec() {
         head.className = "code-head";
         const pre = view.dom.querySelector("pre");
         if (!pre) return view;
+        // Code blocks are plain-text editors: Enter and Shift+Enter both insert
+        // a literal newline. Handle this before BlockNote's default keymap,
+        // which otherwise exits the block on Shift+Enter or a blank last line.
+        // ProseMirror receives key events on its editable root, so bind once
+        // per editor rather than on each rendered block.
+        const pmView = e._tiptapEditor?.view;
+        if (pmView?.dom && !enterBound.has(pmView.dom)) {
+          enterBound.add(pmView.dom);
+          pmView.dom.addEventListener(
+            "keydown",
+            (ev: KeyboardEvent) => {
+              if (
+                !e.isEditable ||
+                ev.defaultPrevented ||
+                ev.isComposing ||
+                ev.keyCode === 229 ||
+                ev.key !== "Enter" ||
+                ev.ctrlKey ||
+                ev.metaKey ||
+                ev.altKey ||
+                pmView.state.selection.$from.parent.type.name !== "codeBlock"
+              )
+                return;
+              ev.preventDefault();
+              ev.stopPropagation();
+              pmView.dispatch(pmView.state.tr.insertText("\n").scrollIntoView());
+            },
+            true,
+          );
+        }
         const langPicker = picker(
           langs,
           language(b.props.language),

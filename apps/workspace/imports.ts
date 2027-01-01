@@ -6,6 +6,20 @@ import { tr } from "../../packages/i18n";
 import { prepare } from "./pictures";
 export type Entry = { path: string; file: File };
 export type ImportedFolder = { path: string; title: string; parent?: string };
+export function decodeZipName(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    // Windows archives often store Simplified Chinese names in the legacy
+    // system code page without setting the UTF-8 flag in the ZIP header.
+    for (const encoding of ["gb18030", "big5"]) {
+      try {
+        return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+      } catch {}
+    }
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
 export function importDirectory(path: string) {
   const parts = normalized(path).split("/");
   parts.pop();
@@ -84,6 +98,7 @@ export async function markdown(
       if (file.size > 128 * 1024 * 1024)
         throw Error(tr("压缩包超限或路径非法"));
       const zipped = unzipSync(new Uint8Array(await file.arrayBuffer()), {
+        filenameDecoder: decodeZipName,
         filter(f) {
           limit(f.originalSize);
           if (/(^|[\\/])\.\.([\\/]|$)/.test(f.name))

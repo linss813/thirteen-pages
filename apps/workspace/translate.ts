@@ -7,6 +7,8 @@ export function translateArticle(
 ) {
   const dlg = document.createElement("div");
   dlg.className = "article-translation document-tools";
+  dlg.setAttribute("role", "region");
+  dlg.setAttribute("aria-label", tr("翻译文章"));
   const source = [
     doc.title,
     ...Array.from(
@@ -17,6 +19,7 @@ export function translateArticle(
   let restore: (() => void) | undefined;
   let copy: Doc | undefined;
   const keep = document.createElement("button");
+  keep.type = "button";
   keep.textContent = tr("保存译文副本");
   keep.hidden = true;
   keep.onclick = async () => {
@@ -59,16 +62,17 @@ export function translateArticle(
   const go = document.createElement("button"),
     close = document.createElement("button"),
     out = document.createElement("section");
+  go.type = close.type = "button";
   go.textContent = tr("翻译");
-  close.textContent = tr("关闭");
+  close.textContent = "×";
+  close.className = "tool-close";
+  close.title = close.ariaLabel = tr("关闭");
   close.onclick = () => {
     restore?.();
     restore = undefined;
     engine?.destroy();
     engine = undefined;
     dlg.remove();
-    const top = document.querySelector("#top");
-    top?.classList.toggle("tools-active", !!top.querySelector(".document-tools"));
   };
   let engine: any;
 
@@ -147,8 +151,28 @@ export function translateArticle(
       from.disabled = to.disabled = !!restore;
     }
   };
-  dlg.append(from, " → ", to, go, keep, out, close);
-  const top = document.querySelector("#top")!;
-  top.append(dlg);
-  top.classList.add("tools-active");
+  const head = document.createElement("div");
+  head.className = "tool-head";
+  const title = document.createElement("strong");
+  title.textContent = tr("翻译文章");
+  head.append(title);
+  function field(label: string, control: HTMLSelectElement) {
+    const wrap = document.createElement("label");
+    wrap.className = "tool-field";
+    const caption = document.createElement("span");
+    caption.textContent = tr(label);
+    wrap.append(caption, control);
+    return wrap;
+  }
+  dlg.append(
+    head,
+    field("原文语言", from),
+    field("目标语言", to),
+    go,
+    keep,
+    out,
+    close,
+  );
+  const host = document.querySelector("#reading") || document.querySelector("#top")!;
+  host.append(dlg);
 }

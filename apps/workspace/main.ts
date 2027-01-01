@@ -1494,6 +1494,7 @@ async function importCloud(
   const space = cloud;
   if (!space || !account.name || !api) throw Error(tr("请先登录并打开工作区"));
   const created: string[] = [];
+  const createdFolders: string[] = [];
   try {
     const folderIds = new Map<string, string>();
     for (const folder of importFolders(items.map((item) => item.path))) {
@@ -1515,6 +1516,7 @@ async function importCloud(
       });
       if (!result.createdFolder) throw Error(tr("无法创建导入文件夹"));
       folderIds.set(folder.path, result.createdFolder);
+      createdFolders.push(result.createdFolder);
     }
     let first = "";
     for (const { doc, path } of items) {
@@ -1557,6 +1559,14 @@ async function importCloud(
   } catch (err) {
     for (const id of created)
       await organize(space, "deleteDoc", { doc: id }).catch(() => {});
+    // Remove only folders created by this import, deepest first. Existing
+    // folders and the documents they already contained stay untouched.
+    for (const folder of createdFolders.reverse())
+      await organize(space, "folder", {
+        folder,
+        zone: "personal",
+        remove: true,
+      }).catch(() => {});
     throw err;
   }
 }
@@ -1894,7 +1904,6 @@ async function chooseOnline(space: Space) {
   if (space.edit) {
     const dlg = folderDialog(space.name);
     button(dlg, Plus, tr("新建个人文档"), () => createOnline("personal"));
-    button(dlg, Users, tr("新建协作文档"), () => createOnline("collab"));
     button(dlg, Users, tr("账号与空间"), () => accountDialog());
     dlg.show();
   } else notify(tr("当前空间没有创建权限"));
@@ -2214,14 +2223,9 @@ function cloudList(box: HTMLElement) {
         const add = button(
           root.head,
           Plus,
-          tr("新建"),
+          tr("新建文件夹"),
           () =>
             menu(add, [
-              [
-                SquarePen,
-                tr("新建协作文档"),
-                () => createOnline("collab"),
-              ],
               [
                 FolderPlus,
                 tr("新建文件夹"),
@@ -2230,7 +2234,6 @@ function cloudList(box: HTMLElement) {
             ]),
           true,
         );
-        add.ariaHasPopup = "menu";
       }
       const visitedFolders = new Set<string>();
       const drawFolder = (f: WorkspaceFolder, parent: HTMLElement) => {
@@ -2307,7 +2310,7 @@ function cloudList(box: HTMLElement) {
         const empty = document.createElement("p");
         empty.className = "zone-empty";
         empty.textContent = space.edit
-          ? tr("还没有协作文档，可以新建或把个人文档分享到这里。")
+          ? tr("还没有协作文档，把个人文档分享到这里后，全体成员都能看到。")
           : tr("暂时没有共享到协作区的文档。");
         section.append(empty);
       }

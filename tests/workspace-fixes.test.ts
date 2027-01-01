@@ -15,11 +15,21 @@ Object.defineProperty(globalThis, "localStorage", {
     removeItem: (key: string) => stored.delete(key),
   },
 });
-const { importDirectory, importFolders } = await import(
+const { decodeZipName, importDirectory, importFolders } = await import(
   "../apps/workspace/imports"
 );
 
 describe("hierarchical imports", () => {
+  test("decodes UTF-8 and legacy GB18030 ZIP names instead of mojibake", () => {
+    const utf8 = new TextEncoder().encode("src/notes/复习.md");
+    const gbk = Uint8Array.from([
+      115, 114, 99, 47, 112, 111, 115, 116, 115, 47, 49, 48, 161, 162, 195,
+      230, 202, 212, 47, 77, 121, 115, 113, 108, 46, 109, 100,
+    ]);
+    expect(decodeZipName(utf8)).toBe("src/notes/复习.md");
+    expect(decodeZipName(gbk)).toBe("src/posts/10、面试/Mysql.md");
+  });
+
   test("recreates parents before children and ignores unsafe outside paths", () => {
     expect(
       importFolders([

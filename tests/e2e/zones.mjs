@@ -94,14 +94,29 @@ try {
   await collab.waitFor();
   assert(!(await page.locator("body").innerText()).includes(cacheTitle));
 
-  await collab.getByTitle("新建", { exact: true }).click();
-  await page.getByTitle("新建协作文档", { exact: true }).click();
+  // New documents start personal. Collaboration is opt-in by sharing an
+  // existing personal document; the collab header only offers folders.
+  assert.equal(
+    await collab.getByTitle("新建协作文档", { exact: true }).count(),
+    0,
+  );
+  await personal.locator(".group button").last().click();
+  await page.getByText("新建文档", { exact: true }).last().click();
   await page.waitForFunction(
     (previous) => history.state?.room && history.state.room !== previous,
     privateId,
   );
   const collabId = await page.evaluate(() => history.state.room);
   await rename(page, "团队周报");
+  const secondPersonalRow = personal.locator(
+    `.recent-room[data-room="${collabId}"]`,
+  );
+  await secondPersonalRow.waitFor();
+  assert.equal(await personal.locator(".recent-room").count(), 2);
+  assert.equal(await collab.locator(".recent-room").count(), 0);
+  await secondPersonalRow.hover();
+  await secondPersonalRow.getByTitle("文档操作", { exact: true }).click();
+  await page.getByTitle("分享到协作区", { exact: true }).click();
   await collab.locator(`.recent-room[data-room="${collabId}"]`).waitFor();
   assert.equal(await personal.locator(".recent-room").count(), 1);
   assert.equal(await collab.locator(".recent-room").count(), 1);

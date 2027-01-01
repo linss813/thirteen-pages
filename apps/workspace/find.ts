@@ -2,25 +2,40 @@ import { tr } from "../../packages/i18n";
 export function findBar(editor: any, readonly: boolean) {
   const old = document.querySelector<HTMLInputElement>(".article-find input");
   if (old) {
+    old.focus();
     old.select();
     return;
   }
   const bar = document.createElement("div");
   bar.className = "article-find document-tools";
+  bar.setAttribute("role", "search");
+  const head = document.createElement("div");
+  head.className = "tool-head";
+  const title = document.createElement("strong");
+  title.textContent = readonly ? tr("查找") : tr("查找") + " · " + tr("替换");
+  const count = document.createElement("small");
+  count.className = "tool-count";
+  count.textContent = "0 / 0";
+  head.append(title, count);
+  bar.append(head);
   const input = (name: string) => {
     const field = document.createElement("input");
+    field.type = "search";
     field.placeholder = field.ariaLabel = tr(name);
+    field.autocomplete = "off";
+    field.spellcheck = false;
     bar.append(field);
     return field;
   };
-  const query = input("查找"),
-    count = document.createElement("small");
-  bar.append(count);
+  const query = input("查找");
+  const value = readonly ? undefined : input("替换为");
   const action = (label: string, fn: () => void) => {
     const btn = document.createElement("button");
-    btn.textContent = btn.title = tr(label);
+    btn.type = "button";
+    btn.textContent = btn.title = btn.ariaLabel = tr(label);
     btn.onclick = fn;
     bar.append(btn);
+    return btn;
   };
   const pm = editor._tiptapEditor;
   const highlights = (CSS as any).highlights;
@@ -72,10 +87,9 @@ export function findBar(editor: any, readonly: boolean) {
   };
   action("↑", () => show(-1));
   action("↓", () => show(1));
-  if (!readonly) {
-    const value = input("替换为");
+  if (!readonly && value) {
     function replace(all: boolean) {
-      if (!editor.isEditable) return;
+      if (!editor.isEditable || !value) return;
       const hits = matches();
       if (!hits.length) return;
       const tx = pm.state.tr;
@@ -90,10 +104,14 @@ export function findBar(editor: any, readonly: boolean) {
   function close() {
     highlights?.delete("ink-match");
     bar.remove();
-    const top = document.querySelector("#top");
-    top?.classList.toggle("tools-active", !!top.querySelector(".document-tools"));
   }
-  action("×", close);
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "tool-close";
+  dismiss.textContent = "×";
+  dismiss.title = dismiss.ariaLabel = tr("关闭");
+  dismiss.onclick = close;
+  bar.append(dismiss);
   bar.onkeydown = (e) => {
     if (e.isComposing) return;
     if (e.key === "Escape") close();
@@ -102,8 +120,7 @@ export function findBar(editor: any, readonly: boolean) {
       show(e.shiftKey ? -1 : 1);
     }
   };
-  const top = document.querySelector("#top")!;
-  top.append(bar);
-  top.classList.add("tools-active");
+  (document.querySelector("#reading") || document.querySelector("#top")!).append(bar);
   query.focus();
+  query.select();
 }

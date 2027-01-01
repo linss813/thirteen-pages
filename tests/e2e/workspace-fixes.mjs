@@ -45,20 +45,25 @@ try {
   await page.locator(".bn-editor[contenteditable=true]").waitFor();
   await page.waitForFunction(() => !!history.state?.room);
 
-  // Toolbars share the existing header instead of increasing its height.
+  // Find/replace and translation open as small floating panels inside the
+  // document area; they neither enter the header nor increase its height.
   const headerHeight = await page.locator("#top").evaluate((el) => el.getBoundingClientRect().height);
   await page.keyboard.press("Control+f");
   await page.locator(".article-find.document-tools").waitFor();
   assert.equal(await page.locator(".document-tools:visible").count(), 1);
+  assert.equal(await page.locator(".article-find").evaluate((el) => el.parentElement.id), "reading");
+  assert.equal(await page.locator(".article-find").evaluate((el) => getComputedStyle(el).position), "absolute");
   assert.equal(await page.locator("#top").evaluate((el) => el.getBoundingClientRect().height), headerHeight);
-  await page.locator(".article-find button").last().click();
+  await page.locator(".article-find .tool-close").click();
   await page.locator(".article-find").waitFor({ state: "detached" });
   await page.getByTitle("更多", { exact: true }).click();
   await page.locator("#dropdown").getByTitle("翻译文章", { exact: true }).click();
   await page.locator(".article-translation.document-tools").waitFor();
   assert.equal(await page.locator(".document-tools:visible").count(), 1);
+  assert.equal(await page.locator(".article-translation").evaluate((el) => el.parentElement.id), "reading");
+  assert.equal(await page.locator(".article-translation").evaluate((el) => getComputedStyle(el).position), "absolute");
   assert.equal(await page.locator("#top").evaluate((el) => el.getBoundingClientRect().height), headerHeight);
-  await page.locator(".article-translation button").filter({ hasText: "关闭" }).click();
+  await page.locator(".article-translation .tool-close").click();
   await page.locator(".article-translation").waitFor({ state: "detached" });
   assert.equal(await page.locator("#top").evaluate((el) => el.classList.contains("tools-active")), false);
 
@@ -107,12 +112,18 @@ try {
 
   // The same emoji slot is rendered for collaboration documents.
   const collab = page.locator("#docs .collab-zone");
-  await collab.getByTitle("新建", { exact: true }).click();
-  await page.getByTitle("新建协作文档", { exact: true }).click();
-  await page.waitForFunction((names) => !names.includes(history.state?.room), Object.keys(byTitle));
+  const sharedSource = byTitle["Root note"];
+  const sharedRow = personal.locator(
+    `.recent-room[data-room="${sharedSource.id}"]`,
+  );
+  await sharedRow.hover();
+  await sharedRow.getByTitle("文档操作", { exact: true }).click();
+  await page.getByTitle("分享到协作区", { exact: true }).click();
+  await collab.locator(`.recent-room[data-room="${sharedSource.id}"]`).waitFor();
   await collab.locator(".recent-room .doc-icon").first().waitFor();
   space = (await state()).spaces.find((s) => s.owner);
-  const collabDoc = space.docs.find((doc) => doc.zone === "collab");
+  const collabDoc = space.docs.find((doc) => doc.id === sharedSource.id);
+  assert.equal(collabDoc.zone, "collab");
   assert.equal(await collab.locator(`.recent-room[data-room="${collabDoc.id}"] .doc-icon`).textContent(), collabDoc.emoji);
   for (const doc of space.docs) assert(doc.emoji && doc.zone);
 

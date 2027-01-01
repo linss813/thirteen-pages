@@ -288,7 +288,9 @@ export function accounts(dir, wss, rooms, sendMail) {
         );
         revoke(() => false);
       }
-      if (a !== "state") limit("total", 120);
+      // Folder creation and multi-document import issue one account action per
+      // document/folder. Login, registration and email keep their own limits.
+      if (a !== "state") limit("total", 10000);
       if (a === "register") limit("registrations", 20);
       if (a === "register" || a === "reset") {
         check(pass.length >= 10 && pass.length <= 256, "密码需为 10–256 位");

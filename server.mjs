@@ -225,7 +225,9 @@ export const server = http.createServer(async (req, res) => {
     req.headers["content-type"] !== "application/octet-stream"
   )
     return res.writeHead(403).end();
-  if (++count > 30) return res.writeHead(429).end();
+  // A folder/ZIP import creates one document per request. Keep a ceiling on
+  // bursts, but leave enough room for the importer's 3000-document limit.
+  if (++count > 3000) return res.writeHead(429).end();
   const doc = new Y.Doc();
   try {
     const chunks = [];
