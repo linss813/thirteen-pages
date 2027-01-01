@@ -41,6 +41,7 @@ import {
   Search,
   SquarePen,
   Plus,
+  Lock,
   ChevronsLeft,
   Cloud,
   CloudCheck,
@@ -786,6 +787,7 @@ let outlineButton: HTMLButtonElement;
 let roomTools:
   | {
       header: (top: HTMLElement) => void;
+      more?: () => any[][];
       read: typeof read;
       upload: typeof uploadImage;
       cover: () => void;
@@ -1056,6 +1058,7 @@ function topbar() {
     tr("更多"),
     () =>
       menu(more, [
+        ...(innerWidth <= 760 ? (roomTools?.more?.() ?? []) : []),
         [Languages, tr("翻译文章"), articleTranslation],
         ...(viewer
           ? []
@@ -1088,7 +1091,19 @@ function topbar() {
       ]),
     true,
   );
+  requestAnimationFrame(syncDockOverflow);
 }
+function syncDockOverflow() {
+  const bar = document.querySelector<HTMLElement>(
+    "#top #dock .ink-bar.pinned",
+  );
+  if (!bar) return;
+  const max = bar.scrollWidth - bar.clientWidth;
+  bar.classList.toggle("dock-fade-start", bar.scrollLeft > 2);
+  bar.classList.toggle("dock-fade-end", max > 2 && bar.scrollLeft < max - 2);
+}
+window.addEventListener("resize", syncDockOverflow);
+document.addEventListener("scroll", syncDockOverflow, true);
 const art = landscape();
 function cover() {
   const host = $("#cover"),
@@ -1903,13 +1918,37 @@ async function chooseOnline(space: Space) {
   draw();
   if (space.edit) {
     const dlg = folderDialog(space.name);
-    button(dlg, Plus, tr("新建个人文档"), () => createOnline("personal"));
+    const hint = document.createElement("p");
+    hint.className = "online-create-hint";
+    hint.textContent = tr(
+      "协作文档位于协作区，空间成员都可以查看；个人文档仅自己可见。",
+    );
+    dlg.append(hint);
+    button(
+      dlg,
+      Plus,
+      tr("新建协作文档"),
+      () => createOnline("collab"),
+    ).classList.add("new-doc-collab");
+    button(
+      dlg,
+      Lock,
+      tr("新建个人文档"),
+      () => createOnline("personal"),
+    ).classList.add("new-doc-private");
     button(dlg, Users, tr("账号与空间"), () => accountDialog());
     dlg.show();
   } else notify(tr("当前空间没有创建权限"));
 }
-async function createOnline(zone: "personal" | "collab" = "personal") {
+async function createOnline(zone?: "personal" | "collab") {
   if (!cloud) return;
+  // Explicit choices win. Otherwise a new document inherits the zone of the
+  // document being edited, so creating one from a private document can never
+  // silently produce a shared collaboration document.
+  const active = cloud.docs.find(
+    (item) => item.id === (activeMemberDoc || activeRoom),
+  );
+  const targetZone = zone || active?.zone || "personal";
   let temporary: ReturnType<typeof createEditor> | undefined;
   if (!api)
     temporary = createEditor(document.createElement("div"), {
@@ -1926,7 +1965,7 @@ async function createOnline(zone: "personal" | "collab" = "personal") {
     headers: {
       "Content-Type": "application/octet-stream",
       "X-Space": cloud.id,
-      "X-Zone": zone,
+      "X-Zone": targetZone,
     },
     body: bytes,
   });
@@ -2213,7 +2252,11 @@ function cloudList(box: HTMLElement) {
           tr("新建"),
           () =>
             menu(add, [
-              [SquarePen, tr("新建文档"), () => createOnline("personal")],
+              [
+                Lock,
+                tr("新建个人文档（仅自己可见）"),
+                () => createOnline("personal"),
+              ],
               [FolderPlus, tr("新建文件夹"), () => folderName(undefined, space, zone)],
             ]),
           true,
@@ -2226,6 +2269,7 @@ function cloudList(box: HTMLElement) {
           tr("新建文件夹"),
           () =>
             menu(add, [
+              [SquarePen, tr("新建协作文档"), () => createOnline("collab")],
               [
                 FolderPlus,
                 tr("新建文件夹"),
@@ -3862,7 +3906,9 @@ async function joinRoom(id: string, signal: AbortSignal) {
       row.append(createElement(me ? UserRoundPen : MapPin));
     }
     state.textContent = provider.synced
-      ? people.length + tr(" 人在线")
+      ? info.owner && info.visibility === "personal"
+        ? tr("仅自己可见")
+        : people.length + tr(" 人在线")
       : tr("正在重连…");
   }
   function profile() {
@@ -3948,6 +3994,8 @@ async function joinRoom(id: string, signal: AbortSignal) {
         );
         accessMembers.append(state);
         accessMembers.className = "member-count";
+        if (info.owner && info.visibility === "personal")
+          accessMembers.classList.add("personal-only");
         const roomTitle = document.createElement("b");
         roomTitle.className = "room-name";
         roomTitle.textContent = name(current);
@@ -3963,27 +4011,29 @@ async function joinRoom(id: string, signal: AbortSignal) {
         const starred = memberDoc
           ? !!memberDoc.favorite
           : !!localStorage.getItem(starKey);
+        const toggleStar = async () => {
+          if (memberDoc && cloud) {
+            await organize(cloud, "favorite", {
+              doc: memberDoc.id,
+              enabled: !starred,
+            });
+            topbar();
+            return;
+          }
+          if (starred) localStorage.removeItem(starKey);
+          else localStorage.setItem(starKey, "1");
+          topbar();
+          draw();
+          notify(starred ? tr("已取消收藏") : tr("已置顶到本机协作文档"));
+        };
         const star = button(
           top,
           Star,
           starred ? tr("取消收藏") : tr("添加收藏"),
-          async () => {
-            if (memberDoc && cloud) {
-              await organize(cloud, "favorite", {
-                doc: memberDoc.id,
-                enabled: !starred,
-              });
-              topbar();
-              return;
-            }
-            if (starred) localStorage.removeItem(starKey);
-            else localStorage.setItem(starKey, "1");
-            topbar();
-            draw();
-            notify(starred ? tr("已取消收藏") : tr("已置顶到本机协作文档"));
-          },
+          toggleStar,
           true,
         );
+        star.classList.add("room-star");
         star.classList.toggle("gold", starred);
         const toggleTeam = button(
           top,
@@ -4025,6 +4075,33 @@ async function joinRoom(id: string, signal: AbortSignal) {
           },
         );
         role.className = "room-role";
+        roomTools!.more = () => [
+          [Search, tr("搜索正文"), find],
+          [
+            Star,
+            starred ? tr("取消收藏") : tr("添加收藏"),
+            toggleStar,
+          ],
+          [
+            Users,
+            info.manage
+              ? tr("管理权限")
+              : tr("当前权限 · ") + roles[info.role],
+            async () => {
+              if (info.manage) manage(key, await access(key));
+              else notify(tr("当前权限 · ") + roles[info.role]);
+            },
+          ],
+          ...(info.manage
+            ? []
+            : [
+                [
+                  Settings2,
+                  tr("恢复管理权限"),
+                  () => restoreOwner(id),
+                ],
+              ]),
+        ];
       },
       read: sharedRead,
       upload,

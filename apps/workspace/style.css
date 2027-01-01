@@ -2465,3 +2465,167 @@ body.guest-room .shell > aside {
   width: 100%;
   justify-content: center;
 }
+
+/* New online workspaces: make shared and private creation explicit. */
+.ink-modal .online-create-hint {
+  margin: 6px 0 12px;
+  color: #5d6a7d;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.ink-modal .new-doc-collab {
+  background: #346ee8;
+  color: white;
+}
+.ink-modal .new-doc-collab svg {
+  color: white;
+}
+.ink-modal .new-doc-collab:hover {
+  background: #2c61d4;
+}
+.ink-modal .new-doc-private {
+  background: #f4f6fa;
+}
+.ink-modal .new-doc-private:hover {
+  background: #e9edf4;
+}
+.room #top .member-count.personal-only {
+  background: #f0f2f6;
+  color: #5c6878;
+}
+
+/* Phones: one compact header row, with a separate touch-scrollable
+   formatting toolbar. Secondary header actions move into 更多. */
+@media (max-width: 760px) {
+  #top {
+    height: auto;
+    min-height: 52px;
+    padding: 4px 8px 0;
+    padding-top: max(4px, env(safe-area-inset-top, 0px));
+    gap: 2px;
+  }
+  #top:has(#dock:not([hidden])) {
+    flex-wrap: wrap;
+    gap: 0;
+    padding-bottom: 0;
+  }
+  #top .spacer:has(#dock:not([hidden])) {
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
+    margin-top: 3px;
+  }
+  #top #dock,
+  #top #dock .ink-bar.pinned {
+    width: 100%;
+    max-width: 100%;
+  }
+  #top #dock .ink-bar.pinned {
+    gap: 2px;
+    padding: 4px 24px 5px 0;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  #top #dock .ink-bar.pinned::-webkit-scrollbar {
+    display: none;
+  }
+  #top #dock .ink-bar.pinned button {
+    flex: none;
+    min-width: 34px;
+    height: 36px;
+    padding: 0 7px;
+    justify-content: center;
+    border-radius: 8px;
+  }
+  #top #dock .ink-bar.pinned.dock-fade-end:not(.dock-fade-start) {
+    -webkit-mask-image: linear-gradient(
+      to right,
+      #000 calc(100% - 28px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to right,
+      #000 calc(100% - 28px),
+      transparent 100%
+    );
+  }
+  #top #dock .ink-bar.pinned.dock-fade-start.dock-fade-end {
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 20px,
+      #000 calc(100% - 28px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 20px,
+      #000 calc(100% - 28px),
+      transparent 100%
+    );
+  }
+  #top #dock .ink-bar.pinned.dock-fade-start:not(.dock-fade-end) {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 20px);
+    mask-image: linear-gradient(to right, transparent, #000 20px);
+  }
+  .room #top > button,
+  .room #top > .header-rename {
+    flex: none;
+    height: 36px;
+    padding: 0 7px;
+    border-radius: 9px;
+  }
+  .room #top > button svg {
+    width: 17px;
+    height: 17px;
+  }
+  .room #top #room-search,
+  .room #top .room-star,
+  .room #top .room-role {
+    display: none;
+  }
+  .room #top #team-toggle {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .room #top .member-count {
+    height: 32px;
+    padding: 0 8px;
+    font-size: 11px;
+    border-radius: 9px;
+  }
+  .room #top .member-count b {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .room #top > .header-rename {
+    flex: 1 1 0;
+    max-width: none;
+    min-width: 0;
+    justify-content: flex-start;
+    gap: 4px;
+    padding-inline: 6px;
+    overflow: hidden;
+  }
+  .room #top > .header-rename .room-name {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .room #top > .header-rename svg {
+    width: 13px;
+    height: 13px;
+  }
+  .room #top > .export {
+    margin: 0;
+    padding: 0 6px;
+  }
+}

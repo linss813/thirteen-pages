@@ -83,43 +83,136 @@ try {
   const owner = "owner" + stamp;
   await register(page, owner);
   const modal = page.locator(".ink-modal");
-  await modal.getByTitle("新建个人文档", { exact: true }).click();
+  await modal.getByTitle("新建协作文档", { exact: true }).waitFor();
+  assert.match(await modal.innerText(), /协作文档位于协作区.*个人文档仅自己可见/);
+  await modal.getByTitle("新建协作文档", { exact: true }).click();
   await page.locator(".bn-editor[contenteditable=true]").waitFor();
   await page.waitForFunction(() => !!history.state?.room);
-  const privateId = await page.evaluate(() => history.state.room);
-  await rename(page, "私人计划");
+  const collabId = await page.evaluate(() => history.state.room);
+  await rename(page, "团队周报");
   const personal = page.locator("#docs .personal-zone");
   const collab = page.locator("#docs .collab-zone");
-  await personal.locator(`.recent-room[data-room="${privateId}"]`).waitFor();
+  await collab.locator(`.recent-room[data-room="${collabId}"]`).waitFor();
   await collab.waitFor();
   assert(!(await page.locator("body").innerText()).includes(cacheTitle));
 
-  // New documents start personal. Collaboration is opt-in by sharing an
-  // existing personal document; the collab header only offers folders.
+  // The primary new-document action and the collaboration zone create a
+  // genuinely shared server document.
+  let ownerState = await page.evaluate(() =>
+    fetch("/collab/account", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "state" }),
+    }).then((response) => response.json()),
+  );
+  const createdShared = ownerState.spaces
+    .find((space) => space.owner)
+    .docs.find((doc) => doc.id === collabId);
+  assert.equal(createdShared.zone, "collab");
+  assert.equal(createdShared.mine, true);
+  assert.equal(await personal.locator(".recent-room").count(), 0);
+  assert.equal(await collab.locator(".recent-room").count(), 1);
+
+  // Creating from the personal zone always creates a private document. It
+  // cannot silently create a shared collaboration document.
+  await personal.locator(".group button").last().click();
+  const newPrivate = page.getByTitle("新建个人文档（仅自己可见）", {
+    exact: true,
+  });
+  await newPrivate.waitFor();
   assert.equal(
-    await collab.getByTitle("新建协作文档", { exact: true }).count(),
+    await page.locator("#dropdown").getByTitle("新建协作文档").count(),
     0,
   );
-  await personal.locator(".group button").last().click();
-  await page.getByText("新建文档", { exact: true }).last().click();
+  assert.equal(
+    await page.locator("#dropdown").getByTitle("新建文件夹").count(),
+    1,
+  );
+  await newPrivate.click();
+  await page.waitForFunction(
+    (previous) => history.state?.room && history.state.room !== previous,
+    collabId,
+  );
+  const privateId = await page.evaluate(() => history.state.room);
+  await rename(page, "私人计划");
+  await personal.locator(`.recent-room[data-room="${privateId}"]`).waitFor();
+  assert.equal(await personal.locator(".recent-room").count(), 1);
+  assert.equal(await collab.locator(".recent-room").count(), 1);
+  assert.equal(
+    await page.locator("#top .member-count").innerText(),
+    "仅自己可见",
+  );
+
+  // The collaboration zone also creates a shared document directly.
+  await collab.locator(".group button").last().click();
+  await page.locator("#dropdown").getByTitle("新建协作文档", { exact: true }).click();
+  await page.waitForFunction(
+    (previous) =>
+      history.state?.room &&
+      history.state.room !== previous,
+    privateId,
+  );
+  const secondCollabId = await page.evaluate(() => history.state.room);
+  await rename(page, "项目协作");
+  await collab.locator(`.recent-room[data-room="${secondCollabId}"]`).waitFor();
+  assert.equal(await personal.locator(".recent-room").count(), 1);
+  assert.equal(await collab.locator(".recent-room").count(), 2);
+  ownerState = await page.evaluate(() =>
+    fetch("/collab/account", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "state" }),
+    }).then((response) => response.json()),
+  );
+  const ownerDocs = ownerState.spaces.find((space) => space.owner).docs;
+  const createdPrivate = ownerDocs.find((doc) => doc.id === privateId);
+  const secondCollab = ownerDocs.find((doc) => doc.id === secondCollabId);
+  assert.equal(createdPrivate.zone, "personal");
+  assert.equal(createdPrivate.mine, true);
+  assert.equal(secondCollab.zone, "collab");
+  assert.equal(secondCollab.mine, true);
+
+  // Keyboard creation follows the active document too: while a private
+  // document is open, Ctrl+N must create another private document.
+  await personal.locator(`.recent-room[data-room="${privateId}"]`).click();
+  await page.waitForFunction(
+    (expected) => history.state?.room === expected,
+    privateId,
+  );
+  await page.waitForFunction(
+    () => !!document.querySelector("#top .member-count.personal-only"),
+  );
+  await page.evaluate(() =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "n",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
   await page.waitForFunction(
     (previous) => history.state?.room && history.state.room !== previous,
     privateId,
   );
-  const collabId = await page.evaluate(() => history.state.room);
-  await rename(page, "团队周报");
-  const secondPersonalRow = personal.locator(
-    `.recent-room[data-room="${collabId}"]`,
-  );
-  await secondPersonalRow.waitFor();
+  const shortcutPrivateId = await page.evaluate(() => history.state.room);
+  await rename(page, "快捷私人");
+  await personal.locator(`.recent-room[data-room="${shortcutPrivateId}"]`).waitFor();
   assert.equal(await personal.locator(".recent-room").count(), 2);
-  assert.equal(await collab.locator(".recent-room").count(), 0);
-  await secondPersonalRow.hover();
-  await secondPersonalRow.getByTitle("文档操作", { exact: true }).click();
-  await page.getByTitle("分享到协作区", { exact: true }).click();
-  await collab.locator(`.recent-room[data-room="${collabId}"]`).waitFor();
-  assert.equal(await personal.locator(".recent-room").count(), 1);
-  assert.equal(await collab.locator(".recent-room").count(), 1);
+  assert.equal(await collab.locator(".recent-room").count(), 2);
+  const afterShortcut = await page.evaluate(() =>
+    fetch("/collab/account", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "state" }),
+    }).then((response) => response.json()),
+  );
+  const shortcutDoc = afterShortcut.spaces
+    .find((space) => space.owner)
+    .docs.find((doc) => doc.id === shortcutPrivateId);
+  assert.equal(shortcutDoc.zone, "personal");
+  assert.equal(shortcutDoc.mine, true);
 
   const privateRow = personal.locator(`.recent-room[data-room="${privateId}"]`);
   await privateRow.hover();
@@ -127,7 +220,8 @@ try {
   await page.getByTitle("分享到协作区", { exact: true }).click();
   await collab.locator(`.recent-room[data-room="${privateId}"]`).waitFor();
   assert.equal(await personal.locator(`.recent-room[data-room="${privateId}"]`).count(), 0);
-  assert.equal(await collab.locator(".recent-room").count(), 2);
+  assert.equal(await personal.locator(".recent-room").count(), 1);
+  assert.equal(await collab.locator(".recent-room").count(), 3);
   assert(!(await page.locator("body").innerText()).includes(cacheTitle));
 
   const state = await page.evaluate(() =>
@@ -187,8 +281,9 @@ try {
   const bobCollab = bob.locator("#docs .collab-zone");
   const bobPersonal = bob.locator("#docs .personal-zone");
   await bobCollab.locator(`.recent-room[data-room="${collabId}"]`).waitFor();
+  await bobCollab.locator(`.recent-room[data-room="${secondCollabId}"]`).waitFor();
   await bobCollab.locator(`.recent-room[data-room="${privateId}"]`).waitFor();
-  assert.equal(await bobCollab.locator(".recent-room").count(), 2);
+  assert.equal(await bobCollab.locator(".recent-room").count(), 3);
   assert(!(await bob.locator("#docs").innerText()).includes(cacheTitle));
   assert.equal(
     await bobPersonal.locator(`.recent-room[data-room="${privateId}"]`).count(),
