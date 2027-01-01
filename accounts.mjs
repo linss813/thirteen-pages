@@ -38,19 +38,76 @@ export function accounts(dir, wss, rooms, sendMail) {
     fs.writeFileSync(path + ".tmp", JSON.stringify(db), { mode: 0o600 });
     fs.renameSync(path + ".tmp", path);
   }
-  const sessions = new Map(),
+  // Sessions are bearer credentials, so persist only their SHA-256 digests.
+  // Keeping them on disk lets a server restart or deployment preserve logins.
+  const sessionFile = dir + "/sessions.json",
+    SESSION_TTL = 30 * 86400000,
+    sessions = new Map(),
     codes = new Map(),
     limits = new Map();
   const sid = (req) =>
     req.headers.cookie?.match(
       /(?:^|; *)ink_session=([a-f0-9]{64})(?:;|$)/,
     )?.[1];
+  const sessionKey = (req) => {
+    const id = sid(req);
+    return id ? digest(id) : undefined;
+  };
+  function saveSessions() {
+    const active = {};
+    for (const [key, value] of sessions)
+      if (value.until > Date.now()) active[key] = value;
+    try {
+      fs.writeFileSync(
+        sessionFile + ".tmp",
+        JSON.stringify({ version: 1, sessions: active }),
+        { mode: 0o600 },
+      );
+      fs.chmodSync(sessionFile + ".tmp", 0o600);
+      fs.renameSync(sessionFile + ".tmp", sessionFile);
+    } catch (e) {
+      console.error("无法保存登录会话:", e.message);
+    }
+  }
+  try {
+    const saved = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
+    for (const [key, value] of Object.entries(saved.sessions || {})) {
+      if (
+        !/^[a-f0-9]{64}$/.test(key) ||
+        !value ||
+        typeof value !== "object" ||
+        !Number.isFinite(value.until) ||
+        value.until <= Date.now()
+      )
+        continue;
+      sessions.set(key, {
+        id: typeof value.id === "string" ? value.id : undefined,
+        manager: typeof value.manager === "string" ? value.manager : null,
+        admin: value.admin === true,
+        room: typeof value.room === "string" ? value.room : undefined,
+        until: value.until,
+      });
+    }
+  } catch (e) {
+    if (e.code !== "ENOENT") console.error("无法读取登录会话:", e.message);
+  }
   function user(req) {
-    const s = sessions.get(sid(req));
+    const s = sessions.get(sessionKey(req));
     return s?.until > Date.now() ? db.users[s.id] : undefined;
   }
   function revoke(filter) {
-    for (const [key, s] of sessions) if (filter(s)) sessions.delete(key);
+    let changed = false;
+    for (const [key, s] of sessions)
+      if (filter(s)) {
+        sessions.delete(key);
+        changed = true;
+      }
+    for (const key of sessions.keys())
+      if (sessions.get(key).until <= Date.now()) {
+        sessions.delete(key);
+        changed = true;
+      }
+    if (changed) saveSessions();
     for (const ws of wss.clients)
       if (ws.invalid?.()) {
         ws.denied = true;
@@ -271,19 +328,22 @@ export function accounts(dir, wss, rooms, sendMail) {
       function login(account, room, admin = false) {
         if (!room) u = account;
         const key = token();
-        sessions.delete(sid(req));
-        sessions.set(key, {
+        const previous = sessionKey(req);
+        if (previous) sessions.delete(previous);
+        sessions.set(digest(key), {
           id: u?.id,
           manager: room ? account.id : null,
           admin,
           room,
-          until: Date.now() + 86400000,
+          until: Date.now() + SESSION_TTL,
         });
+        saveSessions();
         res.setHeader(
           "Set-Cookie",
           "ink_session=" +
             key +
-            "; Path=/collab; HttpOnly; SameSite=Lax; Max-Age=86400" +
+            "; Path=/collab; HttpOnly; SameSite=Lax; Max-Age=" +
+            Math.floor(SESSION_TTL / 1000) +
             (origin.startsWith("https:") ? "; Secure" : ""),
         );
         revoke(() => false);
@@ -331,7 +391,7 @@ export function accounts(dir, wss, rooms, sendMail) {
         );
         login(account);
       } else if (a === "logout") {
-        revoke((v) => v === sessions.get(sid(req)));
+        revoke((v) => v === sessions.get(sessionKey(req)));
         u = null;
         res.setHeader(
           "Set-Cookie",
@@ -612,7 +672,7 @@ export function accounts(dir, wss, rooms, sendMail) {
     }
   }
   function recovered(req, id, space) {
-    const s = sessions.get(sid(req));
+    const s = sessions.get(sessionKey(req));
     return (
       s?.room === id &&
       s.until > Date.now() &&
