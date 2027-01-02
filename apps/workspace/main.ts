@@ -26,6 +26,11 @@ import {
   preference,
 } from "../../packages/i18n";
 import { inlineComments } from "./comments";
+import {
+  createCollectionsUI,
+  type Collection,
+  type CollectionSpace,
+} from "./collections";
 import { createId } from "../../packages/core/id";
 import { createRoot } from "react-dom/client";
 import { createElement as react } from "react";
@@ -114,7 +119,7 @@ const logo =
   '<svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#346ee8"/><path fill="#fff" d="M6 9q6-1 9 2v14q-3-3-9-2zm11 2q4-3 9-2v14q-5-1-9 2z"/><path stroke="#346ee8" stroke-width="1.4" d="m20 15 4-1m-4 5 4-1"/></svg>';
 const shell = `<aside><header><button id="workspace-brand" type="button">${logo}<strong>${tr("十三页")}</strong></button><span></span><div id="collapse"></div></header>
 <div id="nav"></div><section id="docs"></section><footer></footer></aside>
-<main><header id="top"></header><div id="dock" class="ink"></div><div id="reading"><div id="scroll"${routeId() ? ' class="room-pending"' : ""}><article><div id="cover"></div><div class="title"><button id="emoji"></button><textarea rows="1" placeholder="${tr("无标题")}" aria-label="${tr("文档标题")}"></textarea></div><div id="edit"></div></article></div><nav id="outline" aria-label="${tr("章节目录")}" hidden></nav></div></main>
+<main><header id="top"></header><div id="dock" class="ink"></div><div id="reading"><div id="scroll"${routeId() ? ' class="room-pending"' : ""}><article><div id="cover"></div><div class="title"><button id="emoji"></button><textarea rows="1" placeholder="${tr("无标题")}" aria-label="${tr("文档标题")}"></textarea></div><div id="edit"></div></article></div><div id="collection-page" hidden></div><nav id="outline" aria-label="${tr("章节目录")}" hidden></nav></div></main>
 <div id="dropdown" hidden></div><div id="toast" hidden></div>`;
 const $ = (s: string) => document.querySelector(s) as HTMLElement;
 function button(
@@ -1805,6 +1810,7 @@ window.addEventListener(
 import { modal } from "../../packages/ui/modal";
 import "../../packages/ui/modal.css";
 let panel: ReturnType<typeof modal>;
+let collectionsUI: ReturnType<typeof createCollectionsUI> | undefined;
 function ask(title: string, message: string, action: string) {
   return new Promise<boolean>((resolve) => {
     const dlg = folderDialog(title);
@@ -1909,6 +1915,9 @@ type Space = {
   folders: WorkspaceFolder[];
   personalFolders: WorkspaceFolder[];
   docs: CloudDoc[];
+  collections?: Collection[];
+  people?: { id: string; name: string }[];
+  currentUserId?: string;
 };
 type Account = {
   shareOrigin?: string;
@@ -1918,6 +1927,7 @@ type Account = {
   external?: CloudDoc[];
   selected?: string;
   createdFolder?: string;
+  createdCollection?: string;
   mail?: MailConfig | null;
   tested?: string;
   ok?: boolean;
@@ -2053,37 +2063,53 @@ async function chooseOnline(space: Space) {
     dlg.show();
   } else notify(tr("当前空间没有创建权限"));
 }
-async function createOnline(zone?: "personal" | "collab") {
-  if (!cloud) return;
+async function createBlankOnline(
+  zone: "personal" | "collab",
+  init: { title?: string; emoji?: string } = {},
+) {
+  if (!cloud) throw Error(tr("当前空间没有创建权限"));
   // Explicit choices win. Otherwise a new document inherits the zone of the
   // document being edited, so creating one from a private document can never
   // silently produce a shared collaboration document.
-  const active = cloud.docs.find(
-    (item) => item.id === (activeMemberDoc || activeRoom),
-  );
-  const targetZone = zone || active?.zone || "personal";
-  let temporary: ReturnType<typeof createEditor> | undefined;
-  if (!api)
-    temporary = createEditor(document.createElement("div"), {
-      defaultValue: fresh("", "📄", [{ type: "paragraph" }]),
-    });
-  const editor = api?.editor || temporary!.editor;
-  const doc = blocksToYDoc(editor, [{ type: "paragraph" }], "document");
-  doc.getMap("meta").set("emoji", "📄");
+  const temporary = createEditor(document.createElement("div"), {
+    defaultValue: fresh(init.title || "", init.emoji || "📄", [{ type: "paragraph" }]),
+  });
+  const doc = blocksToYDoc(temporary.editor, [{ type: "paragraph" }], "document");
+  doc.getMap("meta").set("emoji", init.emoji || "📄");
+  if (init.title) doc.getText("title").insert(0, init.title);
   const bytes = new Uint8Array(encodeStateAsUpdate(doc));
   doc.destroy();
-  temporary?.destroy();
+  temporary.destroy();
   const response = await fetch("/collab", {
     method: "POST",
     headers: {
       "Content-Type": "application/octet-stream",
       "X-Space": cloud.id,
-      "X-Zone": targetZone,
+      "X-Zone": zone,
     },
     body: bytes,
   });
   if (!response.ok) throw Error(tr("当前空间没有创建权限"));
-  await switchView((await response.json()).id);
+  return (await response.json()).id as string;
+}
+async function createOnline(zone?: "personal" | "collab") {
+  if (!cloud) return;
+  const active = cloud.docs.find(
+    (item) => item.id === (activeMemberDoc || activeRoom),
+  );
+  const targetZone = zone || active?.zone || "personal";
+  const id = await createBlankOnline(targetZone);
+  if (id) await switchView(id);
+}
+async function openCollectionPage(id: string) {
+  if (!cloud?.collections?.some((c) => c.id === id)) {
+    notify(tr("集合不存在或没有访问权限"));
+    return;
+  }
+  if (roomActive) await switchView("", false, undefined, true);
+  onlineSelected = true;
+  history.replaceState({}, "", location.pathname + location.search);
+  collectionsUI?.show(id);
 }
 async function organize(space: Space, action: string, fields: object) {
   const result = await requestAccount(action, { space: space.id, ...fields });
@@ -2372,6 +2398,13 @@ function cloudList(box: HTMLElement) {
   }
   function rows(parent: HTMLElement, items: CloudDoc[], external = false) {
     for (const item of items) {
+      if (
+        !external &&
+        (space.collections || []).some((c) =>
+          c.items.some((entry) => entry.doc === item.id),
+        )
+      )
+        continue;
       const row = document.createElement("div");
       row.className =
         "recent-room" +
@@ -2446,7 +2479,16 @@ function cloudList(box: HTMLElement) {
     const root = group(section, zone, label, false, zone);
     const badge = document.createElement("span");
     badge.className = "zone-count";
-    badge.textContent = String(items.length);
+    const visibleItems = items.filter(
+      (item) =>
+        !(space.collections || []).some((c) =>
+          c.items.some((entry) => entry.doc === item.id),
+        ),
+    );
+    const collectionCount = (space.collections || []).filter(
+      (c) => c.zone === zone,
+    ).length;
+    badge.textContent = String(visibleItems.length + collectionCount);
     root.toggle.append(badge);
     const folders =
       (zone === "personal" ? space.personalFolders : space.folders) || [];
@@ -2458,6 +2500,26 @@ function cloudList(box: HTMLElement) {
           tr("新建"),
           () =>
             menu(add, [
+              [
+                Columns2,
+                tr("新建集合"),
+                () =>
+                  collectionsUI?.createDialog(
+                    space as unknown as CollectionSpace,
+                    "personal",
+                    "blank",
+                  ),
+              ],
+              [
+                FileText,
+                tr("新建日记"),
+                () =>
+                  collectionsUI?.createDialog(
+                    space as unknown as CollectionSpace,
+                    "personal",
+                    "diary",
+                  ),
+              ],
               [
                 Lock,
                 tr("新建个人文档"),
@@ -2472,9 +2534,29 @@ function cloudList(box: HTMLElement) {
         const add = button(
           root.head,
           Plus,
-          tr("新建文件夹"),
+          tr("新建"),
           () =>
             menu(add, [
+              [
+                Columns2,
+                tr("新建集合"),
+                () =>
+                  collectionsUI?.createDialog(
+                    space as unknown as CollectionSpace,
+                    "collab",
+                    "blank",
+                  ),
+              ],
+              [
+                FileText,
+                tr("新建共享日记"),
+                () =>
+                  collectionsUI?.createDialog(
+                    space as unknown as CollectionSpace,
+                    "collab",
+                    "diary",
+                  ),
+              ],
               [SquarePen, tr("新建协作文档"), () => createOnline("collab")],
               [
                 FolderPlus,
@@ -2485,6 +2567,11 @@ function cloudList(box: HTMLElement) {
           true,
         );
       }
+      collectionsUI?.sidebar(
+        section,
+        space as unknown as CollectionSpace,
+        zone,
+      );
       const visitedFolders = new Set<string>();
       const drawFolder = (f: WorkspaceFolder, parent: HTMLElement) => {
         if (visitedFolders.has(f.id)) return;
@@ -2556,7 +2643,12 @@ function cloudList(box: HTMLElement) {
         items.filter((d) => !folders.some((f) => f.id === d.folderId)),
       );
       if (externalDocs.length) rows(section, externalDocs, true);
-      if (zone === "collab" && !items.length && !externalDocs.length) {
+      if (
+        zone === "collab" &&
+        !visibleItems.length &&
+        !collectionCount &&
+        !externalDocs.length
+      ) {
         const empty = document.createElement("p");
         empty.className = "zone-empty";
         empty.textContent = space.edit
@@ -3807,6 +3899,7 @@ async function switchView(id: string, push = true, local?: Doc, clearOnly = fals
   )
     throw Error(tr("已取消切换"));
 
+  collectionsUI?.hide();
   clearTools();
   const turn = ++routing;
   await flush();
@@ -3891,6 +3984,23 @@ async function workspaceHome(previous?: string): Promise<void> {
 }
 async function boot() {
   panel = modal($(".shell"), tr("十三页"));
+  collectionsUI = createCollectionsUI({
+    getSpace: () => cloud as unknown as CollectionSpace | undefined,
+    dialog: (title) => folderDialog(title),
+    notify,
+    ask,
+    menu,
+    organize,
+    createBlankDoc: (zone, init) => createBlankOnline(zone, init),
+    openDocument: async (id) => {
+      collectionsUI?.hide(true);
+      await switchView(id);
+    },
+    openCollection: openCollectionPage,
+    refreshSidebar: () => {
+      if (cloud) draw();
+    },
+  });
   const brand = $("#workspace-brand");
   const brandKey = "ink-workspace-brand" + spaceId;
   let branding: { title?: string; icon?: string; image?: string } = {};

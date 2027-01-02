@@ -965,4 +965,9 @@ export const messages: Record<string, [string, string]> = {
     "重設連結 15 分鐘內有效，僅可使用一次。",
     "Reset links are valid for 15 minutes and can be used once.",
   ],
+  "写今天的日记": ["寫今天的日記", "Write today's diary"],
+  "写这一天的日记": ["寫這一天的日記", "Write an entry for this day"],
+  "这一天还没有你的日记": ["這一天還沒有你的日記", "You haven't written for this day yet"],
+  "我也写今天的日记": ["我也寫今天的日記", "Write today's entry too"],
+  "我也写这一天的日记": ["我也寫這一天的日記", "Write my entry for this day"],
 };

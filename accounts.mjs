@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 import { promisify } from "node:util";
 import nodemailer from "nodemailer";
+import { collectionStore } from "./collections.mjs";
 const derive = promisify(scrypt),
   token = () => randomBytes(32).toString("hex");
 const digest = (s) => createHash("sha256").update(s).digest("hex");
@@ -214,6 +215,8 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
           delete account.layouts[spaceId].locations[id];
     }
     if (gone.size) {
+      for (const collection of Object.values(db.collections || {}))
+        for (const id of gone) delete collection.items?.[id];
       rooms.save();
       for (const ws of wss.clients)
         if (gone.has(ws.roomId)) {
@@ -241,6 +244,10 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
     save();
     return true;
   }
+  const collectionsStore = collectionStore({
+    db, rooms, member, isPersonal, personalLayout, check, canDeleteDoc,
+    discardDocs, now,
+  });
   function view(u) {
     if (!u) return {};
     const spaces = Object.values(db.spaces)
@@ -251,6 +258,7 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
         return {
           id: s.id,
           name: s.name,
+          currentUserId: u.id,
           owner,
           ...(owner && s.guides ? {
             pendingGuides: ["personal", "collab"].filter(zone =>
@@ -259,6 +267,9 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
           } : {}),
           ...member(s.id, u),
           team: Object.keys(s.members).length > 1,
+          people: Object.entries(s.members).map(([id, p]) => ({
+            id, name: db.users[id]?.name || "已移除成员", ...p,
+          })),
           members: owner
             ? Object.entries(s.members).map(([id, p]) => ({
                 name: db.users[id].name,
@@ -289,6 +300,7 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
                 favorite: u.favorites?.includes(id),
               };
             }),
+          collections: collectionsStore.list(u, s),
         };
       });
     return {
@@ -421,13 +433,17 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
       req.setEncoding("utf8");
       for await (const chunk of req) {
         raw += chunk;
-        check(raw.length <= 8192, "请求过大");
+        // Collection schemas and saved views can legitimately be larger than
+        // other account actions. Keep the tight limit for everything else.
+        check(raw.length <= 512 * 1024, "请求过大");
       }
       const b = JSON.parse(raw),
         a = b.action;
+      if (a !== "collection") check(raw.length <= 8192, "请求过大");
       let u = user(req),
         selected,
-        createdFolder;
+        createdFolder,
+        createdCollection;
       const address = email(b.email),
         pass = typeof b.password === "string" ? b.password : "",
         name = clean(b.name);
@@ -710,7 +726,10 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
         return reply();
       } else if (a !== "state") {
         check(u, "请先登录");
-        if (a === "space") selected = newSpace(u, name);
+        if (a === "collection") {
+          check(s, "空间不存在");
+          createdCollection = collectionsStore.act(u, s, b).collection;
+        } else if (a === "space") selected = newSpace(u, name);
         else if (a === "deleteDoc") {
           const room = typeof b.doc === "string" && rooms.records[b.doc];
           const rights = s && member(s.id, u);
@@ -750,6 +769,7 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
                 b.zone === "personal" || b.zone === "collab",
                 "未知文档区域",
               );
+              collectionsStore.detachDoc(b.doc);
               room.visibility = b.zone;
               if (b.zone === "collab" && u.layouts?.[s.id]?.locations)
                 delete u.layouts[s.id].locations[b.doc];
@@ -869,7 +889,7 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
         save();
         revoke(() => false);
       }
-      res.end(JSON.stringify({ ...view(u), selected, createdFolder }));
+      res.end(JSON.stringify({ ...view(u), selected, createdFolder, createdCollection }));
     } catch (e) {
       const result = { error: e.message };
       if (Number.isFinite(e.retryAfter)) result.retryAfter = e.retryAfter;
