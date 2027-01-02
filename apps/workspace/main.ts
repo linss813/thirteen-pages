@@ -69,6 +69,16 @@ import {
   Pin,
   Check,
   Settings2,
+  Mail,
+  MailCheck,
+  ShieldCheck,
+  KeyRound,
+  CircleAlert,
+  CheckCircle2,
+  Send,
+  Info,
+  LogIn,
+  EyeOff,
 } from "lucide";
 import {
   createEditor,
@@ -352,6 +362,7 @@ function folderName(
 }
 function folderDialog(title: string) {
   const dlg = panel;
+  dlg.className = "ink-modal";
   const heading = document.createElement("strong");
   heading.textContent = title;
   dlg.replaceChildren(heading);
@@ -1863,6 +1874,18 @@ type Account = {
   external?: CloudDoc[];
   selected?: string;
   createdFolder?: string;
+  mail?: MailConfig | null;
+  tested?: string;
+  ok?: boolean;
+  retryAfter?: number;
+};
+type MailConfig = {
+  host: string;
+  port: number;
+  from: string;
+  login: string;
+  hasPassword: boolean;
+  source: "saved" | "bootstrap";
 };
 let onlineSelected = false,
   localManager = false;
@@ -1880,7 +1903,12 @@ async function requestAccount(
     body: JSON.stringify({ action, ...data }),
   });
   const result = await response.json();
-  if (!response.ok) throw Error(tr(result.error));
+  if (!response.ok) {
+    const error = Error(tr(result.error)) as Error & { retryAfter?: number };
+    if (typeof result.retryAfter === "number")
+      error.retryAfter = result.retryAfter;
+    throw error;
+  }
   return result;
 }
 function identify(
@@ -2387,7 +2415,7 @@ function field(parent: HTMLElement, label: string, type = "text", value = "") {
   parent.append(input);
   return input;
 }
-function accountDialog(mode = account.name ? "account" : "login", token = "") {
+function accountSettingsDialog(mode: string, token = "") {
   if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
   const labels: Record<string, string> = {
     login: "登录",
@@ -2449,7 +2477,7 @@ function accountDialog(mode = account.name ? "account" : "login", token = "") {
     const settings = document.createElement("div");
     settings.className = "account-actions";
     form.append(settings);
-    if (s.owner) settings.append(go("members"), go("mail"));
+    if (s.owner) settings.append(go("members"));
     settings.append(
       go("global"),
       action("退出登录", async () => {
@@ -2581,6 +2609,604 @@ function accountDialog(mode = account.name ? "account" : "login", token = "") {
   }
   dlg.show();
 }
+let authCooldownTimer: number | undefined;
+let authFlash = "";
+
+function authField(
+  parent: HTMLElement,
+  label: string,
+  placeholder: string,
+  type = "text",
+) {
+  const wrap = document.createElement("label");
+  wrap.className = "auth-field";
+  const caption = document.createElement("span");
+  caption.className = "auth-label";
+  caption.textContent = tr(label);
+  const control = document.createElement("span");
+  control.className = "auth-control";
+  const input = document.createElement("input");
+  input.type = type;
+  input.placeholder = tr(placeholder);
+  input.ariaLabel = tr(label);
+  input.autocomplete = "off";
+  if (type === "password") input.autocomplete = "current-password";
+  if (type === "email") {
+    input.inputMode = "email";
+    input.autocomplete = "email";
+  }
+  control.append(input);
+  if (type === "password") {
+    const reveal = document.createElement("button");
+    reveal.type = "button";
+    reveal.className = "auth-reveal";
+    const sync = (show: boolean) => {
+      input.type = show ? "text" : "password";
+      reveal.title = reveal.ariaLabel = tr(show ? "隐藏密码" : "显示密码");
+      reveal.replaceChildren(createElement(show ? EyeOff : Eye));
+    };
+    sync(false);
+    reveal.onclick = () => sync(input.type === "password");
+    control.append(reveal);
+  }
+  wrap.append(caption, control);
+  parent.append(wrap);
+  return input;
+}
+
+function authStatus(form: HTMLElement) {
+  const status = document.createElement("p");
+  status.className = "auth-status";
+  status.role = "status";
+  status.ariaLive = "polite";
+  status.hidden = true;
+  form.append(status);
+  return status;
+}
+
+function setAuthStatus(
+  box: HTMLElement,
+  text: string,
+  kind: "info" | "ok" | "error" = "info",
+) {
+  if (!text) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.hidden = false;
+  box.className = "auth-status " + kind;
+  const icon = createElement(
+    kind === "error" ? CircleAlert : kind === "ok" ? CheckCircle2 : Info,
+  );
+  icon.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.textContent = tr(text);
+  box.replaceChildren(icon, label);
+}
+
+function authIntro(
+  dlg: HTMLElement,
+  eyebrow: string,
+  title: string,
+  subtitle: string,
+) {
+  const hero = document.createElement("div");
+  hero.className = "auth-hero";
+  const mark = document.createElement("span");
+  mark.className = "auth-mark";
+  mark.innerHTML = logo;
+  const words = document.createElement("span");
+  const brand = document.createElement("span");
+  brand.className = "auth-brand";
+  brand.textContent = tr("十三页");
+  const overline = document.createElement("span");
+  overline.className = "auth-overline";
+  overline.textContent = tr(eyebrow);
+  words.append(brand, overline);
+  hero.append(mark, words);
+  const heading = document.createElement("strong");
+  heading.className = "auth-title";
+  heading.textContent = tr(title);
+  const lead = document.createElement("p");
+  lead.className = "auth-subtitle";
+  lead.textContent = tr(subtitle);
+  dlg.prepend(hero, heading, lead);
+}
+
+function authTabs(form: HTMLElement, active: "login" | "email-login") {
+  const tabs = document.createElement("div");
+  tabs.className = "auth-tabs";
+  tabs.setAttribute("role", "tablist");
+  tabs.ariaLabel = tr("登录方式");
+  for (const [key, label] of [
+    ["login", "密码登录"],
+    ["email-login", "验证码登录"],
+  ] as const) {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.role = "tab";
+    tab.textContent = tr(label);
+    tab.title = tr(label);
+    tab.ariaSelected = String(key === active);
+    tab.tabIndex = key === active ? 0 : -1;
+    tab.onclick = () => {
+      if (key !== active) accountDialog(key);
+    };
+    tabs.append(tab);
+  }
+  form.append(tabs);
+}
+
+function accountMailDialog() {
+  if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
+  if (authCooldownTimer) {
+    clearInterval(authCooldownTimer);
+    authCooldownTimer = undefined;
+  }
+  const dlg = folderDialog(tr("全局发件邮箱"));
+  dlg.classList.add("auth-modal", "mail-modal");
+  // The custom header below replaces the generic dialog heading.
+  dlg.replaceChildren();
+  const intro = document.createElement("div");
+  intro.className = "mail-intro";
+  const mark = document.createElement("span");
+  mark.className = "mail-mark";
+  mark.append(createElement(MailCheck));
+  const words = document.createElement("div");
+  const heading = document.createElement("strong");
+  heading.textContent = tr("全局发件邮箱");
+  const subtitle = document.createElement("p");
+  subtitle.textContent = tr(
+    "统一配置后，登录验证码、密码重置链接和管理验证都使用这个邮箱发信。",
+  );
+  words.append(heading, subtitle);
+  intro.append(mark, words);
+  const form = document.createElement("form");
+  form.className = "account-form mail-form";
+  dlg.append(intro, form);
+  const token = authField(form, "管理令牌", "输入服务器管理令牌", "password");
+  token.autocomplete = "off";
+  const tokenRow = token.closest(".auth-field")!;
+  const read = document.createElement("button");
+  read.type = "button";
+  read.className = "mail-read";
+  read.textContent = tr("读取当前配置");
+  read.title = read.ariaLabel = tr("读取当前配置");
+  const tokenLine = document.createElement("div");
+  tokenLine.className = "mail-token-row";
+  tokenRow.replaceWith(tokenLine);
+  tokenLine.append(tokenRow, read);
+  const state = document.createElement("div");
+  state.className = "mail-state";
+  const status = authStatus(form);
+  const fields = document.createElement("div");
+  fields.className = "mail-grid";
+  form.append(status, state, fields);
+  const host = authField(fields, "SMTP 服务器", "例如 smtp.example.com");
+  host.setAttribute("autocapitalize", "off");
+  const port = authField(fields, "端口", "465");
+  port.inputMode = "numeric";
+  port.value = "465";
+  const email = authField(fields, "发件邮箱", "例如 noreply@example.com", "email");
+  const name = authField(fields, "SMTP 账号", "通常与发件邮箱相同");
+  const password = authField(
+    fields,
+    "SMTP 密码或授权码",
+    "请输入密码或授权码",
+    "password",
+  );
+  password.autocomplete = "new-password";
+  const shared = createElement(Info);
+  shared.setAttribute("aria-hidden", "true");
+  const hint = document.createElement("p");
+  hint.className = "mail-hint";
+  hint.append(
+    shared,
+    document.createTextNode(
+      tr("支持 465 端口（SSL）与 587 端口（STARTTLS）。保存后，未填写密码时会沿用已保存的密码。"),
+    ),
+  );
+  fields.append(hint);
+  const testEmail = authField(
+    form,
+    "测试收件邮箱（可选）",
+    account.email || "默认发送到当前账号邮箱",
+    "email",
+  );
+  const actions = document.createElement("div");
+  actions.className = "mail-actions";
+  form.append(actions);
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.className = "primary";
+  save.textContent = tr("保存全局配置");
+  save.title = save.ariaLabel = tr("保存全局配置");
+  const test = document.createElement("button");
+  test.type = "button";
+  test.className = "mail-test";
+  test.append(createElement(Send));
+  const testText = document.createElement("span");
+  testText.textContent = tr("发送测试邮件");
+  test.append(testText);
+  test.title = test.ariaLabel = tr("发送测试邮件");
+  actions.append(save, test);
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "mail-clear";
+  clear.textContent = tr("清除已保存配置");
+  clear.hidden = true;
+  actions.append(clear);
+  let busy = false;
+  function showMail(value: MailConfig | null) {
+    if (!value) {
+      state.className = "mail-state empty";
+      state.textContent = tr("尚未配置全局发件邮箱");
+      clear.hidden = true;
+      password.placeholder = tr("请输入密码或授权码");
+      return;
+    }
+    state.className = "mail-state ready";
+    const summary = document.createElement("span");
+    summary.textContent = `${value.from} · ${value.host}:${value.port}`;
+    const source = document.createElement("span");
+    source.className = "mail-state-source";
+    source.textContent = tr(
+      value.source === "bootstrap" ? "来自服务器邮箱配置文件" : "已保存",
+    );
+    state.replaceChildren(summary, source);
+    host.value = value.host;
+    port.value = String(value.port);
+    email.value = value.from;
+    name.value = value.login;
+    password.value = "";
+    password.placeholder = value.hasPassword
+      ? tr("已配置，留空保持不变")
+      : tr("请输入密码或授权码");
+    clear.hidden = value.source !== "saved";
+  }
+  const payload = () => ({
+    admin: token.value,
+    host: host.value,
+    port: port.value,
+    email: email.value,
+    name: name.value,
+    password: password.value,
+  });
+  async function run(button: HTMLButtonElement, task: () => Promise<void>) {
+    if (busy) return;
+    busy = true;
+    const controls = [...actions.querySelectorAll("button"), read] as HTMLButtonElement[];
+    controls.forEach((item) => (item.disabled = true));
+    try {
+      await task();
+    } catch (error: any) {
+      setAuthStatus(status, error.message || String(error), "error");
+    } finally {
+      busy = false;
+      controls.forEach((item) => (item.disabled = false));
+    }
+  }
+  read.onclick = () =>
+    run(read, async () => {
+      const result = await requestAccount("mail", {
+        admin: token.value,
+        read: true,
+      });
+      showMail(result.mail || null);
+      setAuthStatus(
+        status,
+        result.mail
+          ? result.mail.source === "bootstrap"
+            ? "已读取服务器邮箱文件。可在这里保存为统一管理配置。"
+            : "已读取当前全局邮箱配置。"
+          : "还没有保存全局邮箱配置，请填写下面的信息。",
+        "ok",
+      );
+    });
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    void run(save, async () => {
+      const result = await requestAccount("mail", payload());
+      showMail(result.mail || null);
+      setAuthStatus(status, "全局发件邮箱已保存。", "ok");
+      notify(tr("已保存全局邮箱配置"));
+    });
+  };
+  test.onclick = () =>
+    run(test, async () => {
+      setAuthStatus(status, "正在连接邮件服务器并发送测试邮件…", "info");
+      const result = await requestAccount("mailTest", {
+        ...payload(),
+        testEmail: testEmail.value,
+      });
+      setAuthStatus(
+        status,
+        "测试邮件已发送至 " + (result.tested || email.value),
+        "ok",
+      );
+    });
+  clear.onclick = () =>
+    run(clear, async () => {
+      const result = await requestAccount("mail", {
+        admin: token.value,
+        clear: true,
+      });
+      showMail(result.mail || null);
+      setAuthStatus(
+        status,
+        result.mail
+          ? "已清除界面保存的配置，目前仍在使用服务器邮箱配置文件。"
+          : "已清除保存的全局邮箱配置。",
+        "ok",
+      );
+    });
+  dlg.show();
+}
+
+function accountDialog(mode = account.name ? "account" : "login", token = "") {
+  if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
+  if (mode === "account" || mode === "members")
+    return accountSettingsDialog(mode, token);
+  if (mode === "mail" || mode === "global") return accountMailDialog();
+  if (authCooldownTimer) {
+    clearInterval(authCooldownTimer);
+    authCooldownTimer = undefined;
+  }
+  const flash = authFlash;
+  authFlash = "";
+  const titles: Record<string, string> = {
+    login: "登录你的工作区",
+    "email-login": "邮箱验证码登录",
+    register: "创建账号",
+    forgot: "找回密码",
+    reset: "设置新密码",
+  };
+  const dlg = folderDialog(tr(titles[mode] || "登录"));
+  dlg.classList.add("auth-modal", "auth-" + mode);
+  // authIntro renders the complete header (and the old heading is not shown).
+  dlg.replaceChildren();
+  const form = document.createElement("form");
+  form.className = "account-form auth-form";
+  form.noValidate = true;
+  dlg.append(form);
+  const notice = authStatus(form);
+  if (flash) setAuthStatus(notice, flash, "ok");
+  const defaultSpace = cloud;
+  async function finish(value: Account) {
+    identify(value);
+    dlg.close();
+    if (activeRoom) await switchView(activeRoom, false);
+    else if (cloud) await chooseOnline(cloud);
+    else accountDialog();
+  }
+  let busy = false;
+  function submit(label: string, text: string, task: () => Promise<void>) {
+    const control = document.createElement("button");
+    control.type = "submit";
+    control.className = "auth-submit";
+    control.title = control.ariaLabel = tr(label);
+    const words = document.createElement("span");
+    words.textContent = tr(text);
+    control.append(words);
+    form.append(control);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      busy = true;
+      control.disabled = true;
+      setAuthStatus(notice, "");
+      try {
+        await task();
+      } catch (error: any) {
+        setAuthStatus(notice, error.message || String(error), "error");
+      } finally {
+        busy = false;
+        control.disabled = false;
+      }
+    };
+    return control;
+  }
+  function switchLine(lead: string, links: [string, string][]) {
+    const row = document.createElement("div");
+    row.className = "auth-switch";
+    const words = document.createElement("span");
+    words.textContent = tr(lead);
+    row.append(words);
+    for (const [label, target] of links) {
+      const link = button(row, null, tr(label), () => accountDialog(target));
+      link.className = "auth-link";
+    }
+    form.append(row);
+  }
+  function adminLink() {
+    const row = document.createElement("div");
+    row.className = "auth-admin";
+    const link = button(row, KeyRound, tr("管理员：配置发件邮箱"), () =>
+      accountDialog("global"),
+    );
+    link.className = "auth-link";
+    form.append(row);
+  }
+  if (mode === "login") {
+    authIntro(
+      dlg,
+      "欢迎回来",
+      "登录你的工作区",
+      "继续整理个人笔记，或与空间成员一起协作。",
+    );
+    authTabs(form, "login");
+    const who = authField(form, "账号或邮箱", "账号或邮箱");
+    who.autocomplete = "username";
+    const password = authField(form, "密码", "密码（至少 10 位）", "password");
+    password.autocomplete = "current-password";
+    const forgotRow = document.createElement("div");
+    forgotRow.className = "auth-inline-link";
+    const forgot = button(forgotRow, null, tr("忘记密码？"), () =>
+      accountDialog("forgot"),
+    );
+    forgot.className = "auth-link";
+    form.append(forgotRow);
+    submit("登录", "登录", async () => {
+      const value = await requestAccount("login", {
+        name: who.value,
+        password: password.value,
+      });
+      await finish(value);
+    });
+    switchLine("还没有账号？", [["免费注册", "register"]]);
+    adminLink();
+  } else if (mode === "email-login") {
+    authIntro(
+      dlg,
+      "安全登录",
+      "邮箱验证码登录",
+      "无需记忆密码，我们会向注册邮箱发送 6 位验证码。",
+    );
+    authTabs(form, "email-login");
+    const email = authField(form, "邮箱", "注册邮箱", "email");
+    const codeRow = document.createElement("div");
+    codeRow.className = "auth-code-row";
+    const code = authField(codeRow, "验证码", "6 位数字验证码");
+    code.inputMode = "numeric";
+    code.autocomplete = "one-time-code";
+    code.maxLength = 6;
+    code.pattern = "[0-9]*";
+    code.addEventListener("input", () => {
+      code.value = code.value.replace(/\D/g, "").slice(0, 6);
+    });
+    const send = document.createElement("button");
+    send.type = "button";
+    send.className = "auth-send";
+    send.textContent = tr("获取验证码");
+    send.title = send.ariaLabel = tr("获取验证码");
+    codeRow.append(send);
+    form.append(codeRow);
+    const startCooldown = (seconds: number) => {
+      if (authCooldownTimer) clearInterval(authCooldownTimer);
+      const until = Date.now() + Math.max(1, seconds) * 1000;
+      const update = () => {
+        const left = Math.ceil((until - Date.now()) / 1000);
+        if (left <= 0) {
+          if (authCooldownTimer) clearInterval(authCooldownTimer);
+          authCooldownTimer = undefined;
+          send.disabled = false;
+          send.textContent = tr("重新发送");
+          send.title = send.ariaLabel = tr("重新发送");
+          return;
+        }
+        send.disabled = true;
+        const label =
+          left >= 60
+            ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} ${tr("后重发")}`
+            : `${left} ${tr("秒后重发")}`;
+        send.textContent = label;
+        send.title = send.ariaLabel = label;
+      };
+      update();
+      authCooldownTimer = window.setInterval(update, 250);
+    };
+    send.onclick = async () => {
+      if (busy || send.disabled) return;
+      busy = true;
+      send.disabled = true;
+      setAuthStatus(notice, "正在发送验证码…", "info");
+      try {
+        const result = await requestAccount("login-code", {
+          email: email.value.trim(),
+        });
+        setAuthStatus(notice, "验证码已发送，请查收邮箱（含垃圾邮件箱）。", "ok");
+        startCooldown(result.retryAfter ?? 60);
+        code.focus();
+      } catch (error: any) {
+        setAuthStatus(notice, error.message || String(error), "error");
+        if (typeof error.retryAfter === "number") startCooldown(error.retryAfter);
+        else {
+          send.disabled = false;
+          send.textContent = tr("获取验证码");
+          send.title = send.ariaLabel = tr("获取验证码");
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    submit("登录", "登录", async () => {
+      if (code.value.length !== 6)
+        throw Error(tr("请输入 6 位邮箱验证码"));
+      const value = await requestAccount("email-login", {
+        email: email.value.trim(),
+        code: code.value,
+      });
+      await finish(value);
+    });
+    switchLine("还没有账号？", [["免费注册", "register"]]);
+    adminLink();
+  } else if (mode === "register") {
+    authIntro(
+      dlg,
+      "开始使用",
+      "创建你的十三页账号",
+      "注册后会自动拥有个人工作区，也可邀请成员协作。",
+    );
+    const email = authField(form, "邮箱", "邮箱", "email");
+    const name = authField(form, "账号", "账号");
+    name.autocomplete = "username";
+    const password = authField(form, "密码", "密码（至少 10 位）", "password");
+    password.autocomplete = "new-password";
+    const hint = document.createElement("span");
+    hint.className = "auth-hint";
+    hint.textContent = tr("密码至少 10 位，请使用只有你知道的密码。");
+    password.closest(".auth-field")!.after(hint);
+    submit("注册", "创建账号", async () => {
+      const value = await requestAccount("register", {
+        email: email.value.trim(),
+        name: name.value.trim(),
+        password: password.value,
+      });
+      await finish(value);
+    });
+    switchLine("已有账号？", [["返回登录", "login"]]);
+    adminLink();
+  } else if (mode === "forgot") {
+    authIntro(
+      dlg,
+      "找回访问权限",
+      "找回密码",
+      "输入注册邮箱，我们会发送一封 15 分钟内有效的重置链接。",
+    );
+    const email = authField(form, "邮箱", "注册邮箱", "email");
+    submit("发送重置链接", "发送重置链接", async () => {
+      await requestAccount("forgot", { email: email.value.trim() });
+      authFlash = "如果该邮箱已注册，重置链接已经发出，请查收邮箱。";
+      accountDialog("login");
+    });
+    switchLine("想起密码了？", [["返回登录", "login"]]);
+    adminLink();
+  } else if (mode === "reset") {
+    authIntro(
+      dlg,
+      "重置密码",
+      "设置新密码",
+      "请设置新的登录密码。重置后旧密码将立即失效。",
+    );
+    const password = authField(form, "新密码", "密码（至少 10 位）", "password");
+    password.autocomplete = "new-password";
+    const hint = document.createElement("span");
+    hint.className = "auth-hint";
+    hint.textContent = tr("密码至少 10 位，请使用只有你知道的密码。");
+    password.closest(".auth-field")!.after(hint);
+    submit("重置密码", "保存新密码并登录", async () => {
+      const value = await requestAccount("reset", {
+        password: password.value,
+        token,
+      });
+      await finish(value);
+    });
+    switchLine("已经重置完成？", [["前往登录", "login"]]);
+  }
+  dlg.show();
+}
+
 function restoreOwner(room: string) {
   if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
   const dlg = folderDialog(tr("恢复管理权限"));
@@ -2801,6 +3427,65 @@ let activeMemberDoc = "",
 function routeId() {
   return /^#room=([a-f0-9]{48})$/.exec(location.hash)?.[1] || "";
 }
+function renderGuestGate(message: string, id: string, loginRequired: boolean) {
+  document.body.classList.add("guest-room", "room-denied");
+  const loading = $("#room-loading");
+  if (!loading) return;
+  loading.className = "failed auth-gate";
+  loading.replaceChildren();
+  const card = document.createElement("section");
+  card.className = "guest-card";
+  const head = document.createElement("div");
+  head.className = "guest-head";
+  const brand = document.createElement("div");
+  brand.className = "guest-brand";
+  brand.innerHTML = logo;
+  const brandName = document.createElement("strong");
+  brandName.textContent = tr("十三页");
+  brand.append(brandName);
+  const language = languageControl(head, true);
+  language.classList.add("guest-language");
+  head.prepend(brand);
+  const badge = document.createElement("div");
+  badge.className = "guest-badge";
+  badge.append(
+    createElement(loginRequired ? Lock : CircleAlert, { "aria-hidden": "true" }),
+  );
+  const title = document.createElement("strong");
+  title.className = "guest-title";
+  title.textContent = tr(loginRequired ? "登录后继续阅读" : message);
+  const note = document.createElement("p");
+  note.textContent = tr(
+    loginRequired
+      ? "这份文档需要登录后才能查看。请使用你的账号登录，登录成功后会自动回到当前文档。"
+      : "这份文档暂时无法打开。链接可能已失效、被撤销，或当前账号没有访问权限。",
+  );
+  const actions = document.createElement("div");
+  actions.className = "guest-actions";
+  if (loginRequired) {
+    const signIn = button(actions, LogIn, tr("登录并继续"), () =>
+      accountDialog("login"),
+    );
+    signIn.className = "primary";
+  }
+  const back = button(actions, ArrowLeft, tr("返回工作区"), () => switchView(""));
+  back.className = loginRequired ? "guest-back" : "primary";
+  const foot = document.createElement("div");
+  foot.className = "guest-foot";
+  const restore = button(foot, KeyRound, tr("恢复管理权限"), () =>
+    restoreOwner(id),
+  );
+  restore.className = "guest-restore";
+  const protect = document.createElement("span");
+  protect.innerHTML = "";
+  protect.append(createElement(ShieldCheck, { "aria-hidden": "true" }));
+  const protectText = document.createElement("span");
+  protectText.textContent = tr("受保护的协作文档");
+  protect.append(protectText);
+  foot.prepend(protect);
+  card.append(head, badge, title, note, actions, foot);
+  loading.append(card);
+}
 async function switchView(id: string, push = true, local?: Doc) {
   if (
     push &&
@@ -2846,6 +3531,8 @@ async function switchView(id: string, push = true, local?: Doc) {
     "room",
     "link-reader",
     "reader-expanded",
+    "guest-room",
+    "room-denied",
   );
   $("main").classList.remove("preview");
   $("#dropdown").hidden = true;
@@ -3780,9 +4467,14 @@ async function joinRoom(id: string, signal: AbortSignal) {
     performance.mark("room-access");
   } catch (err: any) {
     if (signal.aborted) return;
-    if (accountEnabled && err.message !== tr("请先登录后查看文档"))
+    const loginRequired = err.message === tr("请先登录后查看文档");
+    if (accountEnabled && !loginRequired)
       identify(await requestAccount("state").catch(() => ({})));
     if (signal.aborted) return;
+    if (accountEnabled) {
+      renderGuestGate(err.message, id, loginRequired);
+      return;
+    }
     loadingText.textContent = err.message;
     loading.classList.add("failed");
     if (!account.name) {

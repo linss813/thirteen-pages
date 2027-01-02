@@ -19,7 +19,7 @@ const clean = (v) => (typeof v === "string" ? v.trim() : "");
 const email = (v) => clean(v).toLowerCase();
 const valid = (v) =>
   /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(v) && v.length <= 254;
-export function accounts(dir, wss, rooms, sendMail) {
+export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
   const config = deployment(process.env);
   const path = dir + "/accounts.json",
     admin = dir + "/admin.token";
@@ -44,7 +44,12 @@ export function accounts(dir, wss, rooms, sendMail) {
     SESSION_TTL = 30 * 86400000,
     sessions = new Map(),
     codes = new Map(),
-    limits = new Map();
+    limits = new Map(),
+    mailLimits = new Map();
+  const MAIL_INTERVAL = 60000,
+    MAIL_MAX_CONSECUTIVE = 5,
+    MAIL_COOLDOWN = 900000,
+    LOGIN_CODE_TTL = 600000;
   const sid = (req) =>
     req.headers.cookie?.match(
       /(?:^|; *)ink_session=([a-f0-9]{64})(?:;|$)/,
@@ -56,7 +61,7 @@ export function accounts(dir, wss, rooms, sendMail) {
   function saveSessions() {
     const active = {};
     for (const [key, value] of sessions)
-      if (value.until > Date.now()) active[key] = value;
+      if (value.until > now()) active[key] = value;
     try {
       fs.writeFileSync(
         sessionFile + ".tmp",
@@ -77,7 +82,7 @@ export function accounts(dir, wss, rooms, sendMail) {
         !value ||
         typeof value !== "object" ||
         !Number.isFinite(value.until) ||
-        value.until <= Date.now()
+        value.until <= now()
       )
         continue;
       sessions.set(key, {
@@ -93,7 +98,7 @@ export function accounts(dir, wss, rooms, sendMail) {
   }
   function user(req) {
     const s = sessions.get(sessionKey(req));
-    return s?.until > Date.now() ? db.users[s.id] : undefined;
+    return s?.until > now() ? db.users[s.id] : undefined;
   }
   function revoke(filter) {
     let changed = false;
@@ -103,7 +108,7 @@ export function accounts(dir, wss, rooms, sendMail) {
         changed = true;
       }
     for (const key of sessions.keys())
-      if (sessions.get(key).until <= Date.now()) {
+      if (sessions.get(key).until <= now()) {
         sessions.delete(key);
         changed = true;
       }
@@ -115,15 +120,46 @@ export function accounts(dir, wss, rooms, sendMail) {
       }
   }
   setInterval(() => {
-    revoke((s) => s.until <= Date.now());
+    revoke((s) => s.until <= now());
     for (const map of [limits, codes])
-      for (const [k, v] of map) if (v.until <= Date.now()) map.delete(k);
+      for (const [k, v] of map) if (v.until <= now()) map.delete(k);
+    for (const [address, v] of mailLimits)
+      if (v.last + MAIL_COOLDOWN <= now()) mailLimits.delete(address);
   }, 30000).unref();
   function limit(key, n) {
     let v = limits.get(key);
-    if (!v || v.until < Date.now())
-      limits.set(key, (v = { until: Date.now() + 60000, n: 0 }));
+    if (!v || v.until < now())
+      limits.set(key, (v = { until: now() + 60000, n: 0 }));
     check(++v.n <= n, "请求频繁，请稍后再试");
+  }
+  // One outbound-mail budget per address across every kind of system mail.
+  // Five accepted sends (each at least a minute apart) trigger a 15-minute
+  // pause; the next accepted send starts a fresh streak.
+  function takeMail(address) {
+    const at = now();
+    let v = mailLimits.get(address);
+    if (!v) mailLimits.set(address, (v = { last: 0, count: 0, blockedUntil: 0 }));
+    const wait = (until) => Math.max(1, Math.ceil((until - at) / 1000));
+    function tooSoon(seconds) {
+      const error = Error("发送过于频繁，请稍后再试");
+      error.retryAfter = seconds;
+      return error;
+    }
+    if (v.blockedUntil > at) throw tooSoon(wait(v.blockedUntil));
+    if (v.last && at - v.last < MAIL_INTERVAL)
+      throw tooSoon(wait(v.last + MAIL_INTERVAL));
+    if (v.blockedUntil && v.blockedUntil <= at) {
+      v.blockedUntil = 0;
+      v.count = 0;
+    } else if (v.last && at - v.last >= MAIL_COOLDOWN) v.count = 0;
+    v.last = at;
+    v.count += 1;
+    if (v.count >= MAIL_MAX_CONSECUTIVE) {
+      v.blockedUntil = at + MAIL_COOLDOWN;
+      v.count = 0;
+      return { retryAfter: MAIL_COOLDOWN / 1000 };
+    }
+    return { retryAfter: MAIL_INTERVAL / 1000 };
   }
   function member(id, u) {
     const s = db.spaces[id];
@@ -157,7 +193,7 @@ export function accounts(dir, wss, rooms, sendMail) {
     for (const id of unique) {
       const room = rooms.records[id];
       if (!room || room.deleted || room.space !== spaceId) continue;
-      room.deleted = Date.now();
+      room.deleted = now();
       room.links = {};
       gone.add(id);
       if (s.locations) delete s.locations[id];
@@ -206,7 +242,6 @@ export function accounts(dir, wss, rooms, sendMail) {
           owner,
           ...member(s.id, u),
           team: Object.keys(s.members).length > 1,
-          custom: !!s.mail,
           members: owner
             ? Object.entries(s.members).map(([id, p]) => ({
                 name: db.users[id].name,
@@ -285,6 +320,35 @@ export function accounts(dir, wss, rooms, sendMail) {
     Object.values(db.users).find(
       (u) => u.email === email(name) || u.name.toLowerCase() === email(name),
     );
+  function publicMail() {
+    const current = systemMail();
+    if (!current) return null;
+    return {
+      host: current.host,
+      port: current.port,
+      from: current.from,
+      login: current.login,
+      hasPassword: !!current.password,
+      source: db.mail ? "saved" : "bootstrap",
+    };
+  }
+  function mailCandidate(b, stored) {
+    const host = clean(b.host).toLowerCase(),
+      port = Number(b.port),
+      from = email(b.email ?? b.from),
+      login = clean(b.name ?? b.login),
+      pass = typeof b.password === "string" ? b.password : "";
+    check(
+      valid(from) &&
+        login &&
+        [465, 587].includes(port) &&
+        /^[a-z0-9.-]+\.[a-z]+$/.test(host),
+      "请检查 SMTP 参数",
+    );
+    const password = pass || stored?.password;
+    check(password, "请填写 SMTP 密码或授权码");
+    return { host, port, from, login, password, requireTLS: true };
+  }
   async function mail(config, to, subject, text) {
     check(config, "尚未配置发件邮箱");
     const { host, port, login, password, from } = config;
@@ -335,7 +399,7 @@ export function accounts(dir, wss, rooms, sendMail) {
           manager: room ? account.id : null,
           admin,
           room,
-          until: Date.now() + SESSION_TTL,
+          until: now() + SESSION_TTL,
         });
         saveSessions();
         res.setHeader(
@@ -371,7 +435,7 @@ export function accounts(dir, wss, rooms, sendMail) {
           const key = digest(clean(b.token)),
             ticket = codes.get(key);
           check(
-            ticket?.kind === "reset" && ticket.until > Date.now(),
+            ticket?.kind === "reset" && ticket.until > now(),
             "链接无效或已过期",
           );
           const account = db.users[ticket.id];
@@ -390,6 +454,62 @@ export function accounts(dir, wss, rooms, sendMail) {
           "账号或密码错误",
         );
         login(account);
+      } else if (a === "login-code") {
+        check(valid(address), "请填写有效邮箱");
+        const config = systemMail();
+        check(config, "尚未配置全局发件邮箱");
+        const budget = takeMail(address);
+        const account = Object.values(db.users).find(
+          (item) => item.email === address,
+        );
+        // Unknown addresses get the same response and consume the same budget,
+        // so this endpoint cannot be used to probe registered emails or to
+        // flood arbitrary inboxes.
+        if (account) {
+          const code = String(randomInt(100000, 1000000)),
+            key = "login" + account.id;
+          codes.set(key, {
+            id: account.id,
+            kind: "login",
+            hash: digest(code),
+            until: now() + LOGIN_CODE_TTL,
+            tries: 0,
+          });
+          try {
+            await mail(
+              config,
+              address,
+              "十三页 · 登录验证码",
+              `登录验证码 ${code}，${LOGIN_CODE_TTL / 60000} 分钟内有效。\n请勿将验证码转发给他人。`,
+            );
+          } catch (error) {
+            codes.delete(key);
+            throw error;
+          }
+        }
+        res.end(JSON.stringify({ ok: true, retryAfter: budget.retryAfter }));
+        return;
+      } else if (a === "email-login") {
+        check(valid(address), "请填写有效邮箱");
+        limit("login" + address, 10);
+        const account = Object.values(db.users).find(
+          (item) => item.email === address,
+        );
+        const key = account && "login" + account.id,
+          ticket = key && codes.get(key);
+        let accepted =
+          !!ticket &&
+          ticket.kind === "login" &&
+          ticket.until > now() &&
+          ticket.tries < 5;
+        if (accepted) {
+          ticket.tries += 1;
+          accepted = ticket.hash === digest(clean(b.code));
+          if (!accepted && ticket.tries >= 5) codes.delete(key);
+        }
+        check(account && accepted, "验证码错误或已失效");
+        codes.delete(key);
+        login(account);
       } else if (a === "logout") {
         revoke((v) => v === sessions.get(sessionKey(req)));
         u = null;
@@ -399,26 +519,16 @@ export function accounts(dir, wss, rooms, sendMail) {
         );
       } else if (a === "forgot") {
         check(valid(address), "请填写邮箱");
-        limit("mail" + address, 2);
+        const config = systemMail();
+        check(config, "尚未配置全局发件邮箱");
+        takeMail(address);
         const account = find(address);
-        check(
-          systemMail() ||
-            (account &&
-              Object.values(db.spaces).some(
-                (s) => s.creator === account.id && s.mail,
-              )),
-          "尚未配置系统发件邮箱",
-        );
         if (account) {
-          const key = token(),
-            config =
-              Object.values(db.spaces).find(
-                (s) => s.creator === account.id && s.mail,
-              )?.mail || systemMail();
+          const key = token();
           codes.set(digest(key), {
             id: account.id,
             kind: "reset",
-            until: Date.now() + 900000,
+            until: now() + 900000,
           });
           await mail(
             config,
@@ -446,16 +556,18 @@ export function accounts(dir, wss, rooms, sendMail) {
         );
         const key = "manager" + account.id + entry.id;
         if (a === "code") {
-          limit("mail" + address, 2);
+          const config = systemMail();
+          check(config, "尚未配置全局发件邮箱");
+          takeMail(address);
           const code = String(randomInt(100000, 1000000));
           codes.set(key, {
             id: account.id,
             hash: digest(code),
-            until: Date.now() + 300000,
+            until: now() + 300000,
             tries: 0,
           });
           await mail(
-            db.spaces[entry.room.space].mail || systemMail(),
+            config,
             address,
             "十三页 · 管理验证",
             "管理验证码 " + code + "，5 分钟内有效。",
@@ -464,7 +576,7 @@ export function accounts(dir, wss, rooms, sendMail) {
           const t = codes.get(key);
           check(
             t &&
-              t.until > Date.now() &&
+              t.until > now() &&
               ++t.tries <= 5 &&
               t.hash === digest(clean(b.code)),
             "验证码错误或已失效",
@@ -472,6 +584,48 @@ export function accounts(dir, wss, rooms, sendMail) {
           codes.delete(key);
           login(account, entry.id);
         }
+      } else if (a === "mail" || a === "mailTest") {
+        // One global sender for verification codes, password resets and
+        // management recovery. The admin token is required even when an
+        // account is signed in, and the password is never sent back to the UI.
+        let authorized = false;
+        try {
+          authorized =
+            clean(b.admin) === fs.readFileSync(admin, "utf8").trim();
+        } catch {}
+        check(authorized, "管理令牌不正确");
+        if (a === "mail" && b.read === true) {
+          res.end(JSON.stringify({ ...view(u), mail: publicMail() }));
+          return;
+        }
+        if (a === "mail" && b.clear === true) {
+          if (db.mail) {
+            delete db.mail;
+            save();
+          }
+          res.end(JSON.stringify({ ...view(u), mail: publicMail() }));
+          return;
+        }
+        const config = mailCandidate(b, systemMail());
+        if (a === "mailTest") {
+          const recipient = email(b.testEmail) || u?.email;
+          check(valid(recipient), "请填写测试收件邮箱");
+          limit("mailtest", 20);
+          await mail(
+            config,
+            recipient,
+            "十三页 · 邮箱配置测试",
+            "如果你收到这封邮件，说明十三页的全局邮箱配置可以正常发信。\n此邮件由系统自动发送，无需回复。",
+          );
+          res.end(
+            JSON.stringify({ ...view(u), mail: publicMail(), tested: recipient }),
+          );
+          return;
+        }
+        db.mail = config;
+        save();
+        res.end(JSON.stringify({ ...view(u), mail: publicMail() }));
+        return;
       } else if (a !== "state") {
         check(u, "请先登录");
         if (a === "space") selected = newSpace(u, name);
@@ -620,39 +774,6 @@ export function accounts(dir, wss, rooms, sendMail) {
               edit: b.edit === true,
               manage: b.manage === true,
             };
-        } else if (a === "mail") {
-          check(
-            b.global
-              ? clean(b.admin) === fs.readFileSync(admin, "utf8").trim()
-              : s && s.creator === u.id,
-          );
-          const target = b.global ? db : s;
-          if (b.clear) delete target.mail;
-          else {
-            const host = clean(b.host).toLowerCase(),
-              port = Number(b.port);
-            check(
-              valid(address) &&
-                name &&
-                pass &&
-                [465, 587].includes(port) &&
-                /^[a-z0-9.-]+\.[a-z]+$/.test(host),
-              "请检查 SMTP 参数",
-            );
-            check(
-              b.global ||
-                host === systemMail()?.host ||
-                process.env.INK_SMTP_HOSTS?.split(",").includes(host),
-              "请管理员将 SMTP 域名加入 INK_SMTP_HOSTS",
-            );
-            target.mail = {
-              host,
-              port,
-              from: address,
-              login: name,
-              password: pass,
-            };
-          }
         } else if (a === "bind") {
           check(s && s.creator === u.id);
           const r = rooms.find(b.room)?.room;
@@ -668,14 +789,18 @@ export function accounts(dir, wss, rooms, sendMail) {
       }
       res.end(JSON.stringify({ ...view(u), selected, createdFolder }));
     } catch (e) {
-      res.writeHead(400).end(JSON.stringify({ error: e.message }));
+      const result = { error: e.message };
+      if (Number.isFinite(e.retryAfter)) result.retryAfter = e.retryAfter;
+      res
+        .writeHead(e.retryAfter ? 429 : 400)
+        .end(JSON.stringify(result));
     }
   }
   function recovered(req, id, space) {
     const s = sessions.get(sessionKey(req));
     return (
       s?.room === id &&
-      s.until > Date.now() &&
+      s.until > now() &&
       (s.admin || member(space, db.users[s.manager])?.manage)
     );
   }

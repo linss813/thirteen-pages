@@ -124,14 +124,20 @@ test("membership, link scope, sender fallback, recovery and reset", async () => 
     await owner.post("member", { space, name: "Bob", edit: true });
     expect(acl.resolve(edit, guest)).toBeUndefined();
     expect(acl.resolve(id, other).role).toBe("editor");
-    await owner.post("mail", {
-      ...smtp,
-      global: false,
-      space,
-      email: "space@example.org",
-    });
+    // One global sender; a space owner cannot override it per space.
+    expect(
+      (
+        await owner.post("mail", {
+          ...smtp,
+          global: false,
+          space,
+          email: "space@example.org",
+        })
+      ).error,
+    ).toBeTruthy();
     await guest.post("forgot", { email: "alice@example.org" });
-    expect(out[1].from).toBe("space@example.org");
+    expect(out[1].to).toBe("alice@example.org");
+    expect(out[1].from).toBe("global@example.org");
     const reset = {
       password: "new test password",
       token: out[1].text.split("#reset=")[1],
