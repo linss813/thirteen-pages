@@ -31,6 +31,11 @@ import {
   type Collection,
   type CollectionSpace,
 } from "./collections";
+import {
+  AccountRequestError,
+  accountErrorMessage,
+  postAccountAction,
+} from "./account-request";
 import { createId } from "../../packages/core/id";
 import { createRoot } from "react-dom/client";
 import { createElement as react } from "react";
@@ -90,6 +95,7 @@ import {
 import {
   createEditor,
   type Doc,
+  type Plugin,
   exportBundle,
   importBundle,
 } from "../../packages/core";
@@ -860,6 +866,7 @@ function articleTranslation() {
       translatedEditor = createEditor(preview, {
         defaultValue: copy,
         readOnly: true,
+        plugins: [collectionEmbedPlugin],
         resolveAsset: async (key) => {
           if (!key.startsWith("asset:")) return key;
           const data = await reader(key);
@@ -1323,6 +1330,7 @@ async function open(d: Doc) {
     defaultValue: d,
     readOnly: readonly,
     toolbar: pinned,
+    plugins: [collectionEmbedPlugin],
     uploadImage: async (f) => uploadImage(await readyImage(f)),
     uploadAudio,
     resolveAsset: async (u) => {
@@ -1757,6 +1765,7 @@ async function importFiles(entries: Entry[]) {
     check(d);
     const test = createEditor(document.createElement("div"), {
       defaultValue: d,
+      plugins: [collectionEmbedPlugin],
     });
     d = test.getJSON();
     test.destroy();
@@ -1811,6 +1820,78 @@ import { modal } from "../../packages/ui/modal";
 import "../../packages/ui/modal.css";
 let panel: ReturnType<typeof modal>;
 let collectionsUI: ReturnType<typeof createCollectionsUI> | undefined;
+const collectionEmbedPlugin: Plugin = {
+  type: "collectionEmbed",
+  label: "嵌入集合",
+  aliases: ["jihe", "qianru", "collection", "database", "inline database"],
+  version: 1,
+  defaults: { collectionId: "", viewId: "" },
+  validate: (p) =>
+    typeof p?.collectionId === "string" &&
+    p.collectionId.length <= 100 &&
+    typeof p?.viewId === "string" &&
+    p.viewId.length <= 100,
+  markdown: (b) => `> ${tr("嵌入集合")}（${b.props.collectionId || ""}）`,
+  render(b, editorApi) {
+    const dom = document.createElement("div");
+    dom.className = "ink-collection-embed";
+    dom.contentEditable = "false";
+    dom.dataset.collectionId = String(b.props.collectionId || "");
+    for (const event of [
+      "click",
+      "dblclick",
+      "pointerdown",
+      "mousedown",
+      "keydown",
+      "keyup",
+      "input",
+      "change",
+      "focusin",
+    ])
+      dom.addEventListener(event, (ev) => ev.stopPropagation());
+    const collectionId = String(b.props.collectionId || "");
+    const viewId = String(b.props.viewId || "");
+    let unmount: (() => void) | undefined;
+    if (collectionsUI && collectionId)
+      unmount = collectionsUI.mountEmbedded(dom, collectionId, viewId, (next) => {
+        if (!editorApi.editor.isEditable) return;
+        try {
+          editorApi.editor.updateBlock(b.id, {
+            props: { collectionId, viewId: next },
+          });
+        } catch {}
+      });
+    else {
+      const hint = document.createElement("div");
+      hint.className = "col-embed col-embed-missing";
+      hint.textContent = tr("这个集合暂时不可用");
+      dom.append(hint);
+    }
+    return {
+      dom,
+      destroy() {
+        unmount?.();
+        dom.replaceChildren();
+      },
+    };
+  },
+  insert() {
+    const target = api;
+    if (!target) return;
+    if (!collectionsUI) {
+      notify(tr("集合功能尚未准备好，请稍后再试"));
+      return;
+    }
+    collectionsUI.chooseEmbed((props) => {
+      if (api !== target) {
+        notify(tr("文档已切换，请重新插入集合"));
+        return;
+      }
+      target.insertBlock({ type: "collectionEmbed", props });
+      target.focus();
+    });
+  },
+};
 function ask(title: string, message: string, action: string) {
   return new Promise<boolean>((resolve) => {
     const dlg = folderDialog(title);
@@ -1952,18 +2033,27 @@ async function requestAccount(
   action: string,
   data: object = {},
   initialize = true,
+  onRetry?: (retry: number, total: number) => void,
 ): Promise<Account> {
   if (!accountEnabled) throw Error(tr("请通过 HTTPS 或本机地址登录"));
-  const response = await fetch("/collab/account", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, ...data }),
-  });
-  const result = await response.json();
-  if (!response.ok) {
-    const error = Error(tr(result.error)) as Error & { retryAfter?: number };
-    if (typeof result.retryAfter === "number")
-      error.retryAfter = result.retryAfter;
+  let result: Account;
+  try {
+    result = await postAccountAction("/collab/account", action, data, {
+      onRetry,
+    });
+  } catch (caught) {
+    const failure =
+      caught instanceof AccountRequestError
+        ? caught
+        : new AccountRequestError(
+            "network",
+            "网络连接暂时中断，请检查网络后重试",
+          );
+    const error = Error(tr(failure.message)) as Error & {
+      retryAfter?: number;
+    };
+    if (typeof failure.retryAfter === "number")
+      error.retryAfter = failure.retryAfter;
     throw error;
   }
   const pending = (result as Account).spaces?.filter(space => space.pendingGuides?.length);
@@ -1992,7 +2082,7 @@ async function requestAccount(
       const refreshed = await requestAccount("state", {}, false);
       result.spaces = refreshed.spaces;
     } catch (error) {
-      notify((error as Error).message);
+      notify(accountErrorMessage(error));
     } finally {
       temporary.destroy();
     }
@@ -2022,6 +2112,7 @@ function identify(
     }
   }
   draw();
+  collectionsUI?.refreshEmbeds();
 }
 async function chooseOnline(space: Space) {
   if (space.pendingGuides?.length) {
@@ -3452,10 +3543,20 @@ function accountDialog(mode = account.name ? "account" : "login", token = "") {
     forgot.className = "auth-link";
     form.append(forgotRow);
     submit("登录", "登录", async () => {
-      const value = await requestAccount("login", {
-        name: who.value,
-        password: password.value,
-      });
+      const value = await requestAccount(
+        "login",
+        {
+          name: who.value,
+          password: password.value,
+        },
+        true,
+        () =>
+          setAuthStatus(
+            notice,
+            "连接中断，正在自动重试…",
+            "info",
+          ),
+      );
       await finish(value);
     });
     switchLine("还没有账号？", [["免费注册", "register"]]);
@@ -5261,6 +5362,7 @@ async function joinRoom(id: string, signal: AbortSignal) {
       collaboration: extension,
       readOnly: viewer,
       toolbar: pinned,
+      plugins: [collectionEmbedPlugin],
       uploadImage: async (f) =>
         upload(
           await readyImage(

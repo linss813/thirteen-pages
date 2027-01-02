@@ -10,6 +10,10 @@ import { valid } from "../io";
 export type Plugin = {
   type: string;
   label: string;
+  /** Extra slash-menu search terms for workspace-provided blocks. */
+  aliases?: string[];
+  /** Optional custom insertion flow; called from the insert/slash menu. */
+  insert?: () => any;
   version: number;
   defaults: Record<string, string | number | boolean>;
   inline?: boolean;

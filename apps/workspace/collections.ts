@@ -100,6 +100,13 @@ export function createCollectionsUI(deps: CollectionsDeps) {
   let diaryDate = today();
   let diaryMonth = new Date();
   const viewChoice = new Map<string, string>();
+  const embeddedViews = new Map<HTMLElement, {
+    host: HTMLElement;
+    collectionId: string;
+    viewId: string;
+    chosen?: string;
+    onViewChange?: (viewId: string) => void;
+  }>();
   let transientSearch = "";
 
   const getSpace = () => deps.getSpace();
@@ -108,6 +115,8 @@ export function createCollectionsUI(deps: CollectionsDeps) {
   const isOwner = (c: Collection) => !!c.canManage;
   const refresh = async (c: Collection) => {
     if (activeId === c.id) render();
+    for (const entry of embeddedViews.values())
+      if (entry.collectionId === c.id && entry.host.isConnected) renderEmbed(entry);
   };
   const fail = (err: unknown) => deps.notify(err instanceof Error ? err.message : String(err));
   const run = (fn: () => any) => (event?: Event) => {
@@ -173,8 +182,9 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     }
     page.hidden = false;
     deps.refreshSidebar();
-    render();
+    renderFullOnly();
   }
+  const renderFullOnly = () => render();
 
   function sidebar(parent: HTMLElement, space: CollectionSpace, zone: "personal" | "collab") {
     for (const c of (space.collections || []).filter(c => c.zone === zone)) {
@@ -281,7 +291,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
       const value = title.value.trim();
       if (!value) throw Error(tr("请填写集合名称"));
       await act(c, "title", { title: value, emoji: emoji.value.trim() || c.emoji });
-      render();
+      refresh(c);
     });
     dlg.show(); title.focus();
   }
@@ -333,7 +343,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
         await act(c, "add", { doc: d.id });
         deps.notify(tr("已加入集合"));
         dlg.close();
-        render();
+        refresh(c);
       });
       list.append(row);
     }
@@ -431,7 +441,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
       }));
       if (!fields.length) throw Error(tr("集合至少需要一个属性"));
       await act(c, "fields", { fields });
-      dlg.close(); render(); deps.refreshSidebar();
+      dlg.close(); refresh(c); deps.refreshSidebar();
     }), "primary");
     dlg.show();
   }
@@ -454,7 +464,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
       const latest = find(c.id);
       if (!latest) return;
       viewChoice.set(c.id, latest.views[latest.views.length - 1].id);
-      render();
+      refresh(c);
     }).catch(fail);
   }
   function addViewMenu(anchor: HTMLElement, c: Collection) {
@@ -466,7 +476,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
         const latest = find(c.id);
         const added = latest?.views[latest.views.length - 1];
         if (added) viewChoice.set(c.id, added.id);
-        render();
+        refresh(c);
       }]);
     deps.menu(anchor, items);
   }
@@ -538,7 +548,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
       save.type = "submit"; form.append(save);
       closeOnSubmit(dlg, async () => {
         await saveViews(c, c.views.map(v => v.id === current.id ? draft : v), c.defaultViewId);
-        render();
+        refresh(c);
       });
       dlg.show(); name.focus(); return;
     }
@@ -629,7 +639,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     }
     closeOnSubmit(dlg, async () => {
       await saveViews(c, c.views.map(v => v.id === current.id ? draft : v), c.defaultViewId);
-      render();
+      refresh(c);
     });
     dlg.show(); name.focus();
   }
@@ -720,7 +730,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     } catch (err) {
       fail(err);
     }
-    if (activeId === c.id) render();
+    refresh(c);
   }
   function optionPill(o: FieldOption) {
     const span = node("span", "col-pill", o.label);
@@ -856,7 +866,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     try {
       await act(c, "add", { doc, values: preset });
       if (openIt) await deps.openDocument(doc);
-      else if (activeId === c.id) render();
+      else refresh(c);
       return doc;
     } catch (err) {
       const s = getSpace();
@@ -878,7 +888,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
       await act(c, "detach", { doc: item.doc });
       deps.notify(tr("已移出集合，文档仍保留在原区域"));
     }
-    if (activeId === c.id) render();
+    refresh(c);
   }
   function itemMenu(anchor: HTMLElement, c: Collection, item: CollectionItem) {
     const items: any[][] = [["↗", tr("打开文档"), async () => deps.openDocument(item.doc)]];
@@ -1210,10 +1220,10 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     }
     const top = node("div", "col-calendar-head");
     const nav = node("div", "col-calendar-nav");
-    btn(nav, "上个月", "‹", () => { calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1); render(); }, "icon-only");
+    btn(nav, "上个月", "‹", () => { calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1); refresh(c); }, "icon-only");
     const heading = node("strong", "col-calendar-title", `${calendarMonth.getFullYear()} 年 ${calendarMonth.getMonth() + 1} 月`);
-    btn(nav, "下个月", "›", () => { calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1); render(); }, "icon-only");
-    btn(nav, "今天", "", () => { calendarMonth = new Date(); render(); }, "col-subtle");
+    btn(nav, "下个月", "›", () => { calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1); refresh(c); }, "icon-only");
+    btn(nav, "今天", "", () => { calendarMonth = new Date(); refresh(c); }, "col-subtle");
     top.append(heading, nav);
     wrapper.append(top);
     const grid = monthGrid(c, field, calendarMonth, entriesByDay);
@@ -1261,8 +1271,8 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     const head = node("header", "col-diary-cal-head");
     head.append(node("strong", "", `${diaryMonth.getFullYear()} 年 ${diaryMonth.getMonth() + 1} 月`));
     const nav = node("div", "col-calendar-nav");
-    btn(nav, "上个月", "‹", () => { diaryMonth = new Date(diaryMonth.getFullYear(), diaryMonth.getMonth() - 1, 1); render(); }, "icon-only");
-    btn(nav, "下个月", "›", () => { diaryMonth = new Date(diaryMonth.getFullYear(), diaryMonth.getMonth() + 1, 1); render(); }, "icon-only");
+    btn(nav, "上个月", "‹", () => { diaryMonth = new Date(diaryMonth.getFullYear(), diaryMonth.getMonth() - 1, 1); refresh(c); }, "icon-only");
+    btn(nav, "下个月", "›", () => { diaryMonth = new Date(diaryMonth.getFullYear(), diaryMonth.getMonth() + 1, 1); refresh(c); }, "icon-only");
     head.append(nav); calendar.append(head);
     const year = diaryMonth.getFullYear(), month = diaryMonth.getMonth();
     const offset = (new Date(year, month, 1).getDay() + 6) % 7;
@@ -1346,6 +1356,138 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     return wrapper;
   }
 
+  function renderEmbed(entry: {
+    host: HTMLElement;
+    collectionId: string;
+    viewId: string;
+    chosen?: string;
+    onViewChange?: (viewId: string) => void;
+  }) {
+    const host = entry.host;
+    host.replaceChildren();
+    const c = find(entry.collectionId);
+    if (!c) {
+      const missing = node("div", "col-embed col-embed-missing");
+      missing.append(node("span", "", "📚"), node("strong", "", tr("这个集合暂时不可用")), node("small", "", tr("它可能已被删除，或你没有查看权限。文档正文不会受到影响。")));
+      host.append(missing);
+      return;
+    }
+    const v = c.views.find(x => x.id === entry.chosen) || c.views.find(x => x.id === entry.viewId) || c.views.find(x => x.id === c.defaultViewId) || c.views[0];
+    if (!v) {
+      const missing = node("div", "col-embed col-embed-missing");
+      missing.append(node("span", "", "📚"), node("strong", "", tr("这个集合还没有视图")), node("small", "", tr("打开完整集合，添加表格、看板或日历视图。")));
+      host.append(missing);
+      return;
+    }
+    const shell = node("section", "collection-shell col-embed");
+    shell.dataset.collectionEmbed = c.id;
+    host.append(shell);
+
+    const head = node("header", "col-embed-head");
+    const title = node("button", "col-embed-title");
+    title.type = "button";
+    title.title = tr("打开完整集合");
+    title.append(node("span", "col-embed-emoji", c.emoji || (c.template === "diary" ? "📔" : "📚")), node("strong", "", c.title));
+    title.onclick = run(() => deps.openCollection(c.id));
+    const zone = node("span", "col-zone-badge " + c.zone);
+    zone.append(node("span", "", c.zone === "personal" ? "🔒" : "👥"), node("span", "", c.zone === "personal" ? tr("个人 · 仅自己可见") : tr("协作 · 空间成员共享")));
+    head.append(title, zone);
+    const actions = node("div", "col-embed-actions");
+    if (c.canEdit) {
+      if (c.template === "diary")
+        btn(actions, "写今天的日记", "✎", () => {
+          diaryDate = today();
+          diaryMonth = new Date();
+          const field = c.fields.find(f => f.role === "diaryDate") || primaryDate(c);
+          if (field) return openDiaryDay(c, field, diaryDate);
+        }, "primary col-embed-new");
+      else btn(actions, "新建条目", "＋", () => newItem(c), "primary col-embed-new");
+    }
+    btn(actions, "打开完整集合", "↗", () => deps.openCollection(c.id), "col-secondary");
+    head.append(actions);
+    shell.append(head);
+
+    const viewbar = node("div", "col-embed-viewbar");
+    const tabs = node("div", "col-view-tabs");
+    tabs.role = "tablist";
+    tabs.ariaLabel = tr("嵌入的集合视图");
+    for (const view of c.views) {
+      const tab = node("button", "col-view-tab col-embed-tab" + (view.id === v.id ? " active" : ""));
+      tab.type = "button";
+      tab.role = "tab";
+      tab.ariaSelected = String(view.id === v.id);
+      tab.dataset.view = view.type;
+      tab.dataset.viewId = view.id;
+      tab.append(node("span", "col-tab-icon", VIEW_ICONS[view.type]), node("span", "", view.name));
+      tab.onclick = run(() => {
+        entry.chosen = view.id;
+        entry.onViewChange?.(view.id);
+        renderEmbed(entry);
+      });
+      tabs.append(tab);
+    }
+    const tools = node("div", "col-embed-tools");
+    if (c.canEdit || isOwner(c)) {
+      const filterCount = v.filters?.length || 0, sortCount = v.sorts?.length || 0;
+      btn(tools, filterCount ? `筛选 ${filterCount}` : "筛选", "⚑", () => viewDialog(c, v), "col-tool-btn" + (filterCount ? " active" : ""));
+      btn(tools, sortCount ? `排序 ${sortCount}` : "排序", "⇅", () => viewDialog(c, v), "col-tool-btn" + (sortCount ? " active" : ""));
+      btn(tools, "视图设置", "⚙", () => viewDialog(c, v), "col-tool-btn");
+    }
+    const shown = queryItems(c, v).length;
+    tools.append(node("span", "col-count", c.template === "diary" ? tr(`${shown} 篇日记`) : tr(`${shown} 个条目`)));
+    viewbar.append(tabs, tools);
+    shell.append(viewbar);
+
+    const body = node("div", "col-view-body col-embed-body view-" + v.type);
+    if (v.type === "table") body.append(renderTable(c, v));
+    else if (v.type === "board") body.append(renderBoard(c, v));
+    else if (v.type === "gallery") body.append(renderGallery(c, v));
+    else if (v.type === "calendar") body.append(renderCalendar(c, v));
+    else if (v.type === "timeline") body.append(renderTimeline(c, v));
+    else if (v.type === "diary") body.append(renderDiary(c, v));
+    else emptyState(body, VIEW_ICONS[v.type] || "▦", "视图不可用", "请重新选择或添加一个视图。");
+    shell.append(body);
+  }
+
+  function mountEmbedded(host: HTMLElement, collectionId: string, viewId: string, onViewChange?: (viewId: string) => void) {
+    const entry = { host, collectionId: String(collectionId || ""), viewId: String(viewId || ""), onViewChange };
+    embeddedViews.set(host, entry);
+    renderEmbed(entry);
+    return () => { embeddedViews.delete(host); };
+  }
+  function refreshEmbeds() {
+    for (const [host, entry] of embeddedViews) {
+      if (!host.isConnected) embeddedViews.delete(host);
+      else renderEmbed(entry);
+    }
+  }
+  function chooseEmbed(insert: (props: { collectionId: string; viewId: string }) => unknown) {
+    const collections = getSpace()?.collections || [];
+    const dlg = deps.dialog(tr("嵌入集合"));
+    dialogChrome(dlg, "嵌入集合", "选择一个集合嵌入当前文档。条目仍保存在原集合中，在文档内和集合页修改都会同步。");
+    const list = node("div", "col-embed-picker");
+    if (!collections.length) list.append(node("p", "col-empty-inline", tr("当前空间还没有集合。请先在左侧「我的文档」新建一个集合，再回来嵌入。")));
+    for (const c of collections) {
+      const row = node("button", "col-embed-choice");
+      row.type = "button";
+      const defaultView = c.views.find(v => v.id === c.defaultViewId) || c.views[0];
+      const words = node("span", "col-embed-choice-text");
+      words.append(node("strong", "", `${c.emoji || "📚"} ${c.title}`), node("small", "", `${c.zone === "personal" ? tr("个人 · 仅自己可见") : tr("协作 · 空间成员共享")} · ${defaultView?.name || tr("暂无视图")} · ${c.template === "diary" ? tr(`${c.items.length} 篇日记`) : tr(`${c.items.length} 个条目`)}`));
+      row.append(words, node("span", "col-embed-choice-go", "↗"));
+      row.onclick = run(() => {
+        if (!defaultView) throw Error(tr("这个集合还没有视图，请先打开集合添加视图"));
+        insert({ collectionId: c.id, viewId: defaultView.id });
+        dlg.close();
+      });
+      list.append(row);
+    }
+    dlg.append(list);
+    const foot = node("div", "col-dialog-actions");
+    btn(foot, "取消", "", () => dlg.close(), "col-dialog-cancel");
+    dlg.append(foot);
+    dlg.show();
+  }
+
   function render() {
     const c = activeCollection();
     const page = document.getElementById("collection-page");
@@ -1397,7 +1539,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
         viewChoice.set(c.id, view.id);
         transientSearch = "";
         page.scrollTop = 0;
-        render();
+        refresh(c);
       });
       tabs.append(tab);
     });
@@ -1411,7 +1553,7 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     const search = node("input");
     search.type = "search"; search.placeholder = tr("搜索集合中的条目…"); search.value = transientSearch;
     search.ariaLabel = tr("搜索集合");
-    search.onchange = () => { transientSearch = search.value; render(); };
+    search.onchange = () => { transientSearch = search.value; refresh(c); };
     search.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); search.blur(); } };
     searchWrap.append(search);
     toolbar.append(searchWrap);
@@ -1421,14 +1563,14 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     btn(tools, sortCount ? `排序 ${sortCount}` : "排序", "⇅", () => { if (c.canEdit || isOwner(c)) viewDialog(c, v); }, "col-tool-btn" + (sortCount ? " active" : ""));
     btn(tools, "视图设置", "⚙", () => { if (c.canEdit || isOwner(c)) viewDialog(c, v); }, "col-tool-btn");
     if (c.defaultViewId !== v.id && c.canEdit) btn(tools, "设为默认", "◇", async () => {
-      await saveViews(c, c.views, v.id); render(); deps.notify(tr("已设为默认视图"));
+      await saveViews(c, c.views, v.id); refresh(c); deps.notify(tr("已设为默认视图"));
     }, "col-tool-btn");
     if (c.views.length > 1 && c.canEdit) btn(tools, "删除此视图", "×", async () => {
       const ok = await deps.ask(tr("删除视图？"), tr(`只会删除「${v.name}」的视图配置，不会删除条目或文档。`), tr("删除视图"));
       if (!ok) return;
       const remains = c.views.filter(x => x.id !== v.id);
       await saveViews(c, remains, c.defaultViewId === v.id ? remains[0].id : c.defaultViewId);
-      viewChoice.delete(c.id); render();
+      viewChoice.delete(c.id); refresh(c);
     }, "col-tool-btn col-tool-danger");
     if (c.views.length > 1) btn(tools, "重命名视图", "✎", () => viewDialog(c, v), "col-tool-btn");
     toolbar.append(tools);
@@ -1448,5 +1590,5 @@ export function createCollectionsUI(deps: CollectionsDeps) {
     page.scrollTop = oldScroll;
   }
 
-  return { sidebar, createDialog, show, hide, render };
+  return { sidebar, createDialog, show, hide, render, refreshEmbeds, mountEmbedded, chooseEmbed };
 }

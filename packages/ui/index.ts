@@ -595,6 +595,8 @@ export function controls(
     ...(o.plugins || []).map((p) => [p.label, p.type]),
   ];
   function add(type: string, props?: any) {
+    const plugin = (o.plugins || []).find((p) => p.type === type);
+    if (plugin?.insert) return plugin.insert();
     if (type === "csv" || Object.hasOwn(formats, type))
       return sourcePanel(type);
     if (type === "sql")
@@ -684,6 +686,12 @@ export function controls(
   for (const [label, type, props] of entries) {
     const command = type === "heading" ? "h" + props.level : english[type];
     if (command) (aliases[label] ??= []).push(command);
+  }
+  for (const plugin of o.plugins || []) {
+    if (plugin.aliases?.length)
+      aliases[plugin.label] = [
+        ...new Set([...(aliases[plugin.label] || []), ...plugin.aliases]),
+      ];
   }
   function list(r: DOMRect, query = "") {
     pop.replaceChildren();

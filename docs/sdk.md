@@ -72,7 +72,7 @@ const task:Plugin={
 }
 ```
 
-传入 plugins:[task]。快捷键使用 Alt 加指定字符。类型名须唯一，属性默认值为字符串、数字或布尔值。inline 插件提供可编辑的 contentDOM。render 可返回 destroy 清理器。validate 校验导入属性，migrate(props,oldVersion) 处理旧数据，markdown 提供降级文字。未安装插件时用占位块保留原始 JSON。只加载可信宿主代码，不把文档内容交给 innerHTML。内置基础块使用 BlockNote 的块定义，提示和链接卡片使用同一插件适配层。
+传入 plugins:[task]。快捷键使用 Alt 加指定字符。类型名须唯一，属性默认值为字符串、数字或布尔值。inline 插件提供可编辑的 contentDOM。render 可返回 destroy 清理器；首次渲染时返回的 dom 可能尚未插入文档，需要异步取数时应等挂载后再操作，并在 destroy 中取消订阅、清理定时器或监听器。validate 校验导入属性，migrate(props,oldVersion) 处理旧数据，markdown 提供降级文字。可选 aliases 为插入菜单增加额外搜索词；可选 insert 覆盖默认的插入数据块流程，由宿主自行打开选择器或执行异步准备后再调用 api.insertBlock。未安装插件时用占位块保留原始 JSON。只加载可信宿主代码，不把文档内容交给 innerHTML。内置基础块使用 BlockNote 的块定义，提示和链接卡片使用同一插件适配层。
 
 ## 媒体、链接与交换
 

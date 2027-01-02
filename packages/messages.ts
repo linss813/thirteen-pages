@@ -970,4 +970,28 @@ export const messages: Record<string, [string, string]> = {
   "这一天还没有你的日记": ["這一天還沒有你的日記", "You haven't written for this day yet"],
   "我也写今天的日记": ["我也寫今天的日記", "Write today's entry too"],
   "我也写这一天的日记": ["我也寫這一天的日記", "Write my entry for this day"],
+  "网络连接暂时中断，请检查网络后重试": [
+    "網路連線暫時中斷，請檢查網路後重試",
+    "The connection was interrupted. Check your network and try again.",
+  ],
+  "服务器响应超时，请检查网络后重试": [
+    "伺服器回應逾時，請檢查網路後重試",
+    "The server took too long to respond. Check your network and try again.",
+  ],
+  "服务暂时不可用，请稍后重试": [
+    "服務暫時不可用，請稍後重試",
+    "The service is temporarily unavailable. Please try again shortly.",
+  ],
+  "服务响应异常，请稍后重试": [
+    "服務回應異常，請稍後重試",
+    "The server returned an unexpected response. Please try again shortly.",
+  ],
+  "请求未成功，请稍后重试": [
+    "請求未成功，請稍後重試",
+    "The request did not complete. Please try again shortly.",
+  ],
+  "连接中断，正在自动重试…": [
+    "連線中斷，正在自動重試…",
+    "The connection dropped. Retrying automatically…",
+  ],
 };
