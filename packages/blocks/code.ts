@@ -170,31 +170,34 @@ export function codeSpec() {
         // which otherwise exits the block on Shift+Enter or a blank last line.
         // ProseMirror receives key events on its editable root, so bind once
         // per editor rather than on each rendered block.
-        const pmView = e._tiptapEditor?.view;
-        if (pmView?.dom && !enterBound.has(pmView.dom)) {
-          enterBound.add(pmView.dom);
-          pmView.dom.addEventListener(
-            "keydown",
-            (ev: KeyboardEvent) => {
-              if (
-                !e.isEditable ||
-                ev.defaultPrevented ||
-                ev.isComposing ||
-                ev.keyCode === 229 ||
-                ev.key !== "Enter" ||
-                ev.ctrlKey ||
-                ev.metaKey ||
-                ev.altKey ||
-                pmView.state.selection.$from.parent.type.name !== "codeBlock"
-              )
-                return;
-              ev.preventDefault();
-              ev.stopPropagation();
-              pmView.dispatch(pmView.state.tr.insertText("\n").scrollIntoView());
-            },
-            true,
-          );
-        }
+        queueMicrotask(() => {
+          if (!pre.isConnected) return;
+          const pmView = e._tiptapEditor?.view;
+          if (pmView?.dom && !enterBound.has(pmView.dom)) {
+            enterBound.add(pmView.dom);
+            pmView.dom.addEventListener(
+              "keydown",
+              (ev: KeyboardEvent) => {
+                if (
+                  !e.isEditable ||
+                  ev.defaultPrevented ||
+                  ev.isComposing ||
+                  ev.keyCode === 229 ||
+                  ev.key !== "Enter" ||
+                  ev.ctrlKey ||
+                  ev.metaKey ||
+                  ev.altKey ||
+                  pmView.state.selection.$from.parent.type.name !== "codeBlock"
+                )
+                  return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                pmView.dispatch(pmView.state.tr.insertText("\n").scrollIntoView());
+              },
+              true,
+            );
+          }
+        });
         const langPicker = picker(
           langs,
           language(b.props.language),

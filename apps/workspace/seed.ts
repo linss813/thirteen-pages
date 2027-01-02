@@ -32,6 +32,57 @@ const p = (content: string, type = "paragraph", props = {}) => ({
 });
 const h = (s: string) => p(s, "heading", { level: 2 });
 const todo = (s: string, checked = false) => p(s, "checkListItem", { checked });
+export function collaborationGuide() {
+  const t = (cn: string, tw: string, en: string) =>
+    locale === "en" ? en : locale === "zh-TW" ? tw : cn;
+  return fresh(t("协作指南", "協作指南", "Collaboration guide"), "🤝", [
+    p(
+      t(
+        "这份文档对空间成员可见。私人草稿请放在个人区。",
+        "這份文件對空間成員可見。私人草稿請放在個人區。",
+        "Everyone in this workspace can see this document. Keep private drafts in Personal.",
+      ),
+      "callout",
+    ),
+    h(t("邀请同事", "邀請同事", "Invite a teammate")),
+    p(
+      t(
+        "打开管理权限，创建只读、评论或编辑链接。复制前检查是否要求登录，以及是否允许导出。",
+        "開啟管理權限，建立唯讀、評論或編輯連結。複製前檢查是否要求登入，以及是否允許匯出。",
+        "Open Manage access and create a viewer, comment or edit link. Check sign-in and export permissions before copying it.",
+      ),
+    ),
+    h(t("一起修改", "一起修改", "Edit together")),
+    p(
+      t(
+        "请在这段话里写下一个想法。选中需要讨论的文字，添加评论，邀请同事回复。",
+        "請在這段話裡寫下一個想法。選取需要討論的文字，新增評論，邀請同事回覆。",
+        "Add an idea to this paragraph. Select a phrase, add a comment and ask a teammate to reply.",
+      ),
+    ),
+    todo(
+      t(
+        "确认负责人和完成日期",
+        "確認負責人和完成日期",
+        "Agree on an owner and due date",
+      ),
+    ),
+    todo(
+      t(
+        "修改完成后将讨论标记为已解决",
+        "修改完成後將討論標記為已解決",
+        "Resolve the discussion after making the changes",
+      ),
+    ),
+    todo(
+      t(
+        "评审结束后撤销临时邀请链接",
+        "評審結束後撤銷臨時邀請連結",
+        "Revoke temporary links after review",
+      ),
+    ),
+  ]);
+}
 export function guide() {
   const media = (file: string) =>
     new URL(
@@ -293,16 +344,16 @@ export function guide() {
     ),
     p(
       t(
-        "个人文档默认保存在本机。导入 Markdown 时，将图片与文档按原目录一起拖入，或打成 ZIP 导入。",
-        "個人文件預設儲存在本機。匯入 Markdown 時，將圖片與文件按原目錄一起拖入，或壓縮為 ZIP 匯入。",
-        "Personal documents stay on this device. Drag in a Markdown folder or ZIP with its original image paths.",
+        "导入 Markdown 时，将图片与文档按原目录一起拖入，或打成 ZIP 导入。",
+        "匯入 Markdown 時，將圖片與文件按原目錄一起拖入，或壓縮為 ZIP 匯入。",
+        "Drag in a Markdown folder or ZIP with its original image paths.",
       ),
     ),
     p(
       t(
-        "本地文档选择多人协作后，持链接者默认无需登录即可编辑。选中文字添加评论，或在管理权限里设置邀请链接。",
-        "本機文件分享後，持連結者預設無需登入即可編輯。選取文字新增評論，或在管理權限裡設定邀請連結。",
-        "Share a local copy to allow editing without signing in. Select text to comment or manage invitation permissions.",
+        "个人区的文档仅自己可见。需要一起编辑时，将文档移到协作区，再通过管理权限创建邀请链接。",
+        "個人區的文件僅自己可見。需要一起編輯時，將文件移到協作區，再透過管理權限建立邀請連結。",
+        "Only you can see your personal documents. Move a document to Collaboration and open Manage access to create an invitation link.",
       ),
     ),
     p(

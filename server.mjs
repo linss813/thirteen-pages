@@ -261,6 +261,12 @@ export const server = http.createServer(async (req, res) => {
         : "";
     if (!local && folder && !auth.canPlace(owner, space, zone, folder))
       return res.writeHead(400).end();
+    const guide = req.headers["x-guide"] === "1" ? zone : undefined;
+    if (guide) {
+      const target = owner && auth.view(owner).spaces.find(s => s.id === space);
+      if (!target?.owner) return res.writeHead(403).end();
+      if (!target.pendingGuides?.includes(zone)) return res.writeHead(204).end();
+    }
     const id = randomBytes(24).toString("hex");
     save(id, doc);
     const created = acl.create(
@@ -271,6 +277,7 @@ export const server = http.createServer(async (req, res) => {
       creator,
       owner?.id,
       zone,
+      guide,
     );
     const record = acl.records[id];
     record.emoji = metadata(doc).emoji;

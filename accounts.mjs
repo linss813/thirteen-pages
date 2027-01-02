@@ -252,6 +252,11 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
           id: s.id,
           name: s.name,
           owner,
+          ...(owner && s.guides ? {
+            pendingGuides: ["personal", "collab"].filter(zone =>
+              !Object.values(rooms.records).some(room =>
+                room.space === s.id && room.guide === zone)),
+          } : {}),
           ...member(s.id, u),
           team: Object.keys(s.members).length > 1,
           members: owner
@@ -324,6 +329,7 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
       id,
       name,
       creator: u.id,
+      guides: true,
       members: { [u.id]: { edit: true, manage: true } },
     };
     return id;

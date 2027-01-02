@@ -49,6 +49,7 @@ import {
   Ellipsis,
   ChevronRight,
   ChevronDown,
+  ChevronLeft,
   ChevronUp,
   Download,
   Upload,
@@ -97,7 +98,7 @@ import {
   uploadAudio,
   uploadImage,
 } from "../../packages/storage";
-import { fresh, guide as makeGuide } from "./seed";
+import { fresh, collaborationGuide, guide as makeGuide } from "./seed";
 import { landscape } from "./cover";
 import "./style.css";
 const accountEnabled =
@@ -467,6 +468,7 @@ function drawDocument(parent: HTMLElement, d: Doc) {
 function draw() {
   document.body.classList.toggle("empty-online", onlineSelected && !roomActive);
   const box = $("#docs");
+  $("#nav .manage-docs")?.remove();
   box.replaceChildren();
   const localButton =
     document.querySelector<HTMLButtonElement>("footer .local");
@@ -490,6 +492,7 @@ function draw() {
   );
   if (roomActive && !account.name && !localManager) return;
   if (onlineSelected && cloud) {
+    button($("#nav"), Folder, tr("文档管理"), manageDocuments).className = "manage-docs";
     cloudList(box);
     return;
   }
@@ -988,72 +991,28 @@ function languageControl(parent: HTMLElement, compact = false) {
   );
   return languageButton;
 }
-type ToolbarPlacement = "below" | "inline";
-function toolbarPlacement(): ToolbarPlacement {
-  try {
-    return localStorage.getItem("ink-toolbar-placement") === "inline"
-      ? "inline"
-      : "below";
-  } catch {
-    return "below";
-  }
-}
-function toolbarCollapsed() {
-  try {
-    return localStorage.getItem("ink-toolbar-collapsed") === "1";
-  } catch {
-    return false;
-  }
-}
-function toggleToolbarPlacement() {
-  try {
-    localStorage.setItem(
-      "ink-toolbar-placement",
-      toolbarPlacement() === "below" ? "inline" : "below",
-    );
-  } catch {
-    return;
-  }
+let toolbarHidden = localStorage.getItem("ink-format-hidden") === "1";
+function setToolbarHidden(hidden: boolean) {
+  toolbarHidden = hidden;
   topbar();
-}
-function setToolbarCollapsed(collapsed: boolean) {
-  try {
-    localStorage.setItem("ink-toolbar-collapsed", collapsed ? "1" : "0");
-  } catch {
-    return;
-  }
-  topbar();
+  localStorage.setItem("ink-format-hidden", hidden ? "1" : "0");
 }
 function topbar() {
   if (!current) return;
   clearTools();
   $("#top").classList.remove("tools-active");
   const dock = $("#dock");
-  const placement = toolbarPlacement();
-  const collapsed = toolbarCollapsed();
-  const shell = $("main");
-  shell.classList.toggle("toolbar-below", placement === "below");
-  shell.classList.toggle("toolbar-inline", placement === "inline");
-  shell.classList.toggle("toolbar-collapsed", collapsed);
-  dock.hidden = readonly;
+  $("main").classList.add("toolbar-below");
+  dock.hidden = readonly || toolbarHidden;
   $("main").classList.toggle("preview", readonly);
-  let unfold = dock.querySelector<HTMLButtonElement>(".toolbar-unfold");
-  if (!unfold) {
-    unfold = document.createElement("button");
-    unfold.type = "button";
-    unfold.className = "toolbar-unfold";
-    unfold.append(createElement(ChevronDown));
-    const label = document.createElement("span");
-    label.textContent = tr("展开工具栏");
-    unfold.append(label);
-    unfold.title = unfold.ariaLabel = tr("展开工具栏");
-    unfold.onclick = () => setToolbarCollapsed(false);
-    dock.append(unfold);
-  }
   const t = $("#top");
   t.replaceChildren();
   if (roomTools && !account.name && !localManager) languageControl(t, true);
   else button(t, PanelLeft, tr("切换侧栏"), toggle, true);
+  if (!readonly && toolbarHidden) {
+    button(t, ChevronDown, tr("展开格式工具栏"), () => setToolbarHidden(false), true)
+      .className = "dock-expand";
+  }
   if (roomTools && !account.name) {
     button(t, ArrowLeft, tr("返回工作区"), () => switchView(""), true);
     button(t, null, tr("登录"), () => accountDialog());
@@ -1106,8 +1065,7 @@ function topbar() {
       },
       true,
     );
-  if (placement === "inline") t.querySelector(".spacer")?.append(dock);
-  else t.after(dock);
+  t.after(dock);
   t.append(outlineButton);
   const ex = button(t, Download, tr("导出"), () =>
     menu(ex, [
@@ -1156,18 +1114,6 @@ function topbar() {
             ? [[Download, tr("保存为本地副本"), roomTools.copy]]
             : []
           : actions(current)),
-        [
-          placement === "below" ? ChevronUp : ChevronDown,
-          placement === "below"
-            ? tr("工具栏并回顶部栏")
-            : tr("工具栏移到顶部栏下方"),
-          toggleToolbarPlacement,
-        ],
-        [
-          collapsed ? ChevronDown : ChevronUp,
-          collapsed ? tr("展开格式工具栏") : tr("收起格式工具栏"),
-          () => setToolbarCollapsed(!collapsed),
-        ],
       ]),
     true,
   );
@@ -1182,11 +1128,32 @@ function syncDockOverflow() {
     bar.classList.remove("dock-fade-start", "dock-fade-end");
     return;
   }
+  const dock = bar.parentElement!;
+  dockObserver.observe(dock);
+  if (!dock.querySelector(".dock-step")) {
+    const step = (direction: number) => {
+      const back = direction < 0;
+      const control = button(dock, back ? ChevronLeft : ChevronRight,
+        tr("文字格式") + (back ? " ←" : " →"),
+        () => bar.scrollBy({ left: direction * bar.clientWidth * 0.8, behavior: "smooth" }), true);
+      control.className = "dock-step";
+      control.onmousedown = event => event.preventDefault();
+      if (back) dock.prepend(control);
+    };
+    step(-1);
+    step(1);
+    const hide = button(dock, ChevronUp, tr("收起格式工具栏"),
+      () => setToolbarHidden(true), true);
+    hide.className = "dock-collapse";
+    hide.onmousedown = event => event.preventDefault();
+    dock.prepend(hide);
+  }
+  dock.classList.toggle("overflowing", bar.scrollWidth > dock.clientWidth - 80 + 1);
   const max = bar.scrollWidth - bar.clientWidth;
   bar.classList.toggle("dock-fade-start", bar.scrollLeft > 2);
   bar.classList.toggle("dock-fade-end", max > 2 && bar.scrollLeft < max - 2);
 }
-window.addEventListener("resize", syncDockOverflow);
+const dockObserver = new ResizeObserver(syncDockOverflow);
 document.addEventListener("scroll", syncDockOverflow, true);
 const art = landscape();
 function cover() {
@@ -1930,6 +1897,7 @@ type CloudDoc = {
   role?: Role;
 };
 type Space = {
+  pendingGuides?: ("personal" | "collab")[];
   id: string;
   name: string;
   owner: boolean;
@@ -1973,6 +1941,7 @@ let account: Account = {},
 async function requestAccount(
   action: string,
   data: object = {},
+  initialize = true,
 ): Promise<Account> {
   if (!accountEnabled) throw Error(tr("请通过 HTTPS 或本机地址登录"));
   const response = await fetch("/collab/account", {
@@ -1986,6 +1955,37 @@ async function requestAccount(
     if (typeof result.retryAfter === "number")
       error.retryAfter = result.retryAfter;
     throw error;
+  }
+  const pending = (result as Account).spaces?.filter(space => space.pendingGuides?.length);
+  if (initialize && pending?.length && ["state", "register", "space", "login", "email-login"].includes(action)) {
+    const temporary = createEditor(document.createElement("div"), {
+      defaultValue: fresh("", "📄", [{ type: "paragraph" }]),
+    });
+    try {
+      for (const space of pending) {
+        for (const zone of space.pendingGuides!) {
+          const sample = zone === "personal" ? makeGuide() : collaborationGuide();
+          const doc = blocksToYDoc(temporary.editor, sample.blocks, "document");
+          doc.getText("title").insert(0, sample.title);
+          doc.getMap("meta").set("emoji", sample.emoji);
+          const body = new Uint8Array(encodeStateAsUpdate(doc));
+          doc.destroy();
+          const response = await fetch("/collab", {
+            method: "POST",
+            headers: { "X-Space": space.id, "X-Zone": zone, "X-Guide": "1",
+              "Content-Type": "application/octet-stream" },
+            body,
+          });
+          if (!response.ok) throw Error(tr("当前空间没有创建权限"));
+        }
+      }
+      const refreshed = await requestAccount("state", {}, false);
+      result.spaces = refreshed.spaces;
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      temporary.destroy();
+    }
   }
   return result;
 }
@@ -2014,6 +2014,13 @@ function identify(
   draw();
 }
 async function chooseOnline(space: Space) {
+  if (space.pendingGuides?.length) {
+    const state = await requestAccount("state");
+    const updated = state.spaces?.find(item => item.id === space.id);
+    if (!updated) return;
+    account = state;
+    space = updated;
+  }
   onlineSelected = true;
   identify(account, space.id);
   panel.close();
@@ -2083,6 +2090,220 @@ async function organize(space: Space, action: string, fields: object) {
   if (cloud?.id === space.id) identify(result, space.id);
   return result;
 }
+function documentActions(space: Space, item: CloudDoc) {
+  const editable = space.edit || space.manage;
+  const itemFolders =
+    item.zone === "personal"
+      ? space.personalFolders || []
+      : space.folders || [];
+  const actions: any[] = [
+    [
+      Star,
+      tr(item.favorite ? "取消收藏" : "添加收藏"),
+      async () => {
+        await organize(space, "favorite", {
+          doc: item.id,
+          enabled: !item.favorite,
+        });
+        topbar();
+      },
+    ],
+  ];
+  if (item.zone === "personal" && item.mine && space.edit)
+    actions.push([
+      Users,
+      tr("分享到协作区"),
+      async () => {
+        await organize(space, "zone", {
+          doc: item.id,
+          zone: "collab",
+        });
+        if (
+          item.id === activeMemberDoc ||
+          item.id === activeRoom
+        )
+          await switchView(item.id, false);
+        topbar();
+        draw();
+        notify(tr("已分享到协作区，空间成员现在可以查看"));
+      },
+    ]);
+  if (item.zone === "collab" && item.mine && editable)
+    actions.push([
+      FileText,
+      tr("移至个人区"),
+      async () => {
+        if (
+          !(await ask(
+            tr("移至个人区"),
+            tr(
+              "移至个人区后，空间成员将无法再看到此文档。已发出的邀请链接仍然有效。",
+            ),
+            tr("移至个人区"),
+          ))
+        )
+          return;
+        await organize(space, "zone", {
+          doc: item.id,
+          zone: "personal",
+        });
+        if (
+          item.id === activeMemberDoc ||
+          item.id === activeRoom
+        )
+          await switchView(item.id, false);
+        topbar();
+        draw();
+        notify(tr("已移至个人区，只有你可以查看"));
+      },
+    ]);
+  if (space.manage || (editable && item.mine))
+    actions.push([
+      Trash2,
+      tr("删除文档"),
+      async () => {
+        if (
+          !(await ask(
+            tr("删除文档"),
+            tr("确定删除「") +
+              (item.title || tr("无标题")) +
+              tr("」？删除后无法恢复。"),
+            tr("确认删除"),
+          ))
+        )
+          return;
+        const selected =
+          item.id === activeMemberDoc || item.id === activeRoom;
+        await organize(space, "deleteDoc", { doc: item.id });
+        if (selected && cloud?.id === space.id)
+          await chooseOnline(cloud);
+      },
+    ]);
+  if (editable && itemFolders.length)
+    actions.push([
+      Folder,
+      tr("移动到文件夹"),
+      () => {
+        const dlg = folderDialog(tr("移动到文件夹"));
+        const choices = document.createElement("section");
+        choices.className = "folder-choices";
+        dlg.append(choices);
+        for (const f of [
+          {
+            id: undefined,
+            title: tr(
+              item.zone === "personal"
+                ? "个人（根目录）"
+                : "协作区（根目录）",
+            ),
+          },
+          ...itemFolders,
+        ]) {
+          const move = button(choices, Folder, f.title, async () => {
+            collapsed.delete(
+              space.id +
+                ":" +
+                item.zone +
+                ":" +
+                (f.id ?? "root"),
+            );
+            await organize(space, "move", {
+              doc: item.id,
+              folder: f.id,
+              zone: item.zone,
+            });
+            dlg.close();
+          });
+          move.disabled = f.id === item.folderId;
+        }
+        dlg.show();
+      },
+    ]);
+  return actions;
+}
+
+async function manageDocuments() {
+  const id = cloud?.id;
+  if (!id) return;
+  const state = await requestAccount("state");
+  if (cloud?.id !== id) return;
+  identify(state, id);
+  if (cloud?.id !== id) return;
+  const dlg = folderDialog(tr("文档管理"));
+  dlg.classList.add("document-manager");
+  const heading = dlg.querySelector("strong")!;
+  const name = document.createElement("small");
+  name.textContent = cloud.name;
+  heading.append(name);
+  const search = document.createElement("input");
+  search.type = "search";
+  search.placeholder = search.ariaLabel = tr("搜索标题或文件夹");
+  const tabs = document.createElement("div");
+  tabs.className = "manager-tabs";
+  const list = document.createElement("section");
+  dlg.append(search, tabs, list);
+  let filter = "all";
+  const filters = [
+    ["all", tr("全部文档")],
+    ["personal", tr("个人")],
+    ["collab", tr("协作")],
+    ["favorite", tr("收藏夹")],
+  ];
+  for (const [key, label] of filters) {
+    const tab = button(tabs, null, label, () => {
+      filter = key;
+      render();
+    });
+    tab.dataset.filter = key;
+  }
+  function render() {
+    const space = cloud;
+    if (!space || space.id !== id || !dlg.contains(list)) return;
+    list.replaceChildren();
+    tabs.querySelectorAll("button").forEach(tab => {
+      tab.ariaPressed = String(tab.dataset.filter === filter);
+    });
+    const query = search.value.trim().toLowerCase();
+    for (const item of space.docs) {
+      if (filter === "favorite" ? !item.favorite : filter !== "all" && filter !== item.zone) continue;
+      const personal = item.zone === "personal";
+      const folders = personal ? space.personalFolders : space.folders;
+      const folder = folders.find(f => f.id === item.folderId);
+      const title = item.title || tr("无标题");
+      if (!(title + " " + (folder?.title || "")).toLowerCase().includes(query)) continue;
+      const row = document.createElement("div");
+      row.className = "manager-row";
+      const open = button(row, item.emoji || "📄", title, () => {
+        dlg.close();
+        return switchView(item.id);
+      });
+      const path = document.createElement("small");
+      path.textContent = [tr(personal ? "个人" : "协作"), folder?.title].filter(Boolean).join(" / ");
+      open.querySelector("span")!.append(path);
+      for (const [icon, label, action] of documentActions(space, item)) {
+        const control = button(row, icon, label, async () => {
+          if (icon === Users && !(await ask(label,
+            tr("协作文档位于协作区，空间成员都可以查看；个人文档仅自己可见。"), label))) return;
+          control.disabled = true;
+          try {
+            await action();
+            render();
+          } finally {
+            control.disabled = false;
+          }
+        }, true);
+        if (icon === Star) control.ariaPressed = String(!!item.favorite);
+      }
+      list.append(row);
+    }
+    if (!list.childElementCount) list.textContent = tr("没有匹配的文档");
+  }
+  search.oninput = render;
+  render();
+  dlg.show();
+  search.focus();
+}
+
 function cloudList(box: HTMLElement) {
   if (!cloud) return;
   const space = cloud;
@@ -2204,137 +2425,7 @@ function cloudList(box: HTMLElement) {
           row,
           Ellipsis,
           tr("文档操作"),
-          () =>
-            (() => {
-              const itemFolders =
-                item.zone === "personal"
-                  ? space.personalFolders || []
-                  : space.folders || [];
-              const actions: any[] = [
-                [
-                  Star,
-                  tr(item.favorite ? "取消收藏" : "添加收藏"),
-                  async () => {
-                    await organize(space, "favorite", {
-                      doc: item.id,
-                      enabled: !item.favorite,
-                    });
-                    topbar();
-                  },
-                ],
-              ];
-              if (item.zone === "personal" && item.mine && space.edit)
-                actions.push([
-                  Users,
-                  tr("分享到协作区"),
-                  async () => {
-                    await organize(space, "zone", {
-                      doc: item.id,
-                      zone: "collab",
-                    });
-                    if (
-                      item.id === activeMemberDoc ||
-                      item.id === activeRoom
-                    )
-                      await switchView(item.id, false);
-                    topbar();
-                    draw();
-                    notify(tr("已分享到协作区，空间成员现在可以查看"));
-                  },
-                ]);
-              if (item.zone === "collab" && item.mine && editable)
-                actions.push([
-                  FileText,
-                  tr("移至个人区"),
-                  async () => {
-                    if (
-                      !(await ask(
-                        tr("移至个人区"),
-                        tr(
-                          "移至个人区后，空间成员将无法再看到此文档。已发出的邀请链接仍然有效。",
-                        ),
-                        tr("移至个人区"),
-                      ))
-                    )
-                      return;
-                    await organize(space, "zone", {
-                      doc: item.id,
-                      zone: "personal",
-                    });
-                    if (
-                      item.id === activeMemberDoc ||
-                      item.id === activeRoom
-                    )
-                      await switchView(item.id, false);
-                    topbar();
-                    draw();
-                    notify(tr("已移至个人区，只有你可以查看"));
-                  },
-                ]);
-              if (space.manage || (editable && item.mine))
-                actions.push([
-                  Trash2,
-                  tr("删除文档"),
-                  async () => {
-                    if (
-                      !(await ask(
-                        tr("删除文档"),
-                        tr("确定删除「") +
-                          (item.title || tr("无标题")) +
-                          tr("」？删除后无法恢复。"),
-                        tr("确认删除"),
-                      ))
-                    )
-                      return;
-                    const selected =
-                      item.id === activeMemberDoc || item.id === activeRoom;
-                    await organize(space, "deleteDoc", { doc: item.id });
-                    if (selected && cloud?.id === space.id)
-                      await chooseOnline(cloud);
-                  },
-                ]);
-              if (editable && itemFolders.length)
-                actions.push([
-                  Folder,
-                  tr("移动到文件夹"),
-                  () => {
-                    const dlg = folderDialog(tr("移动到文件夹"));
-                    const choices = document.createElement("section");
-                    choices.className = "folder-choices";
-                    dlg.append(choices);
-                    for (const f of [
-                      {
-                        id: undefined,
-                        title: tr(
-                          item.zone === "personal"
-                            ? "个人（根目录）"
-                            : "协作区（根目录）",
-                        ),
-                      },
-                      ...itemFolders,
-                    ]) {
-                      const move = button(choices, Folder, f.title, async () => {
-                        collapsed.delete(
-                          space.id +
-                            ":" +
-                            item.zone +
-                            ":" +
-                            (f.id ?? "root"),
-                        );
-                        await organize(space, "move", {
-                          doc: item.id,
-                          folder: f.id,
-                          zone: item.zone,
-                        });
-                        dlg.close();
-                      });
-                      move.disabled = f.id === item.folderId;
-                    }
-                    dlg.show();
-                  },
-                ]);
-              menu(more, actions);
-            })(),
+          () => menu(more, documentActions(space, item)),
           true,
         );
       }
@@ -2503,7 +2594,6 @@ function accountSettingsDialog(mode: string, token = "") {
     account: "账号与空间",
     spaceMail: "空间邮箱设置",
     globalMail: "全局邮箱设置",
-    systemMail: "系统邮件设置",
     members: "空间成员",
   };
   const dlg = folderDialog(tr(labels[mode]));
@@ -2548,7 +2638,7 @@ function accountSettingsDialog(mode: string, token = "") {
       "创建在线空间",
       async () => {
         identify(await requestAccount("space", { name: name.value }));
-        accountDialog();
+        if (cloud) await chooseOnline(cloud);
       },
       true,
     );
@@ -2558,7 +2648,6 @@ function accountSettingsDialog(mode: string, token = "") {
     form.append(settings);
     if (s.owner) settings.append(go("members"), go("spaceMail"));
     settings.append(
-      go("systemMail"),
       go("globalMail"),
       action("退出登录", async () => {
         await flush();
@@ -2621,7 +2710,7 @@ function accountSettingsDialog(mode: string, token = "") {
     const hint = document.createElement("small");
     hint.textContent = global
       ? "INK_ROOMS/admin.token"
-      : tr(s.custom ? "使用独立邮箱" : "默认使用系统邮箱");
+      : tr(s.custom ? "使用独立邮箱" : "使用默认发件配置");
     form.append(hint);
     const admin = global ? field(form, "系统管理令牌", "password") : null;
     const host = field(form, "SMTP host"),
@@ -2818,16 +2907,16 @@ function authTabs(form: HTMLElement, active: "login" | "email-login") {
   form.append(tabs);
 }
 
-function accountMailDialog(initial: "system" | "global" | "space" = "system") {
+function accountMailDialog(initial: "global" | "space") {
   if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
   if (authCooldownTimer) {
     clearInterval(authCooldownTimer);
     authCooldownTimer = undefined;
   }
   let scope = initial;
-  if (scope === "space" && !cloud?.owner) scope = "system";
+  if (scope === "space" && !cloud?.owner) scope = "global";
   const scopeLabel =
-    scope === "system" ? "系统邮件" : scope === "global" ? "全局邮箱" : "空间邮箱";
+    scope === "global" ? "全局邮箱" : "空间邮箱";
   const dlg = folderDialog(tr("邮箱设置"));
   dlg.classList.add("auth-modal", "mail-modal", "mail-" + scope);
   dlg.replaceChildren();
@@ -2839,24 +2928,17 @@ function accountMailDialog(initial: "system" | "global" | "space" = "system") {
   const words = document.createElement("div");
   const heading = document.createElement("strong");
   heading.textContent = tr(
-    scope === "system"
-      ? "系统邮件设置"
-      : scope === "global"
+    scope === "global"
         ? "全局邮箱设置"
         : "空间邮箱设置",
   );
-  const subtitle = document.createElement("p");
-  subtitle.textContent = tr(
-    "系统邮件负责账号安全；全局邮箱与空间邮箱用于各自的发信，彼此独立。",
-  );
-  words.append(heading, subtitle);
+  words.append(heading);
   intro.append(mark, words);
   const scopes = document.createElement("div");
   scopes.className = "mail-scopes";
   scopes.setAttribute("role", "tablist");
   scopes.ariaLabel = tr("邮箱配置范围");
   const choices = [
-    ["system", "系统邮件", ShieldCheck],
     ["global", "全局邮箱", Mail],
     ...(cloud?.owner ? [["space", "空间邮箱", Cloud] as const] : []),
   ] as const;
@@ -2886,15 +2968,13 @@ function accountMailDialog(initial: "system" | "global" | "space" = "system") {
   state.append(stateSummary);
   const note = document.createElement("p");
   note.className = "mail-scope-note";
-  const noteIcon = createElement(scope === "system" ? Lock : Info);
+  const noteIcon = createElement(Info);
   noteIcon.setAttribute("aria-hidden", "true");
   const noteText = document.createElement("span");
   noteText.textContent = tr(
-    scope === "system"
-      ? "仅用于登录验证码、密码重置和管理员验证。修改全局邮箱或空间邮箱不会影响这里的配置。"
-      : scope === "global"
-        ? "全局邮箱是可选的统一发件配置，新空间默认继承它；未配置时沿用系统邮件。"
-        : "仅用于当前空间的发信；未配置时继承全局邮箱，全局邮箱也未设置时沿用系统邮件。",
+    scope === "global"
+        ? "新空间默认继承全局邮箱。"
+        : "仅用于当前空间的发信。",
   );
   note.append(noteIcon, noteText);
   form.append(status, state, note);
@@ -2957,7 +3037,7 @@ function accountMailDialog(initial: "system" | "global" | "space" = "system") {
   const save = document.createElement("button");
   save.type = "submit";
   save.className = "primary";
-  save.textContent = tr(scope === "system" ? "保存系统邮箱" : scope === "global" ? "保存全局邮箱" : "保存空间邮箱");
+  save.textContent = tr(scope === "global" ? "保存全局邮箱" : "保存空间邮箱");
   save.title = save.ariaLabel = save.textContent;
   const test = document.createElement("button");
   test.type = "button";
@@ -2976,14 +3056,19 @@ function accountMailDialog(initial: "system" | "global" | "space" = "system") {
   actions.append(clear);
   let busy = false;
   function showMail(value: MailConfig | null) {
+    if (value?.source === "system" || value?.source === "bootstrap") {
+      state.textContent = tr("使用默认发件配置");
+      clear.hidden = true;
+      for (const field of [host, port, email, name, password]) field.value = "";
+      password.placeholder = tr("请输入密码或授权码");
+      return;
+    }
     if (!value) {
       state.className = "mail-state empty";
       state.textContent = tr(
-        scope === "system"
-          ? "尚未配置系统发件邮箱"
-          : scope === "global"
-            ? "尚未配置全局或系统发件邮箱"
-            : "尚未配置空间、全局或系统发件邮箱",
+        scope === "global"
+            ? "尚未配置发件邮箱"
+            : "尚未配置发件邮箱",
       );
       clear.hidden = true;
       password.value = "";
@@ -2995,15 +3080,7 @@ function accountMailDialog(initial: "system" | "global" | "space" = "system") {
     summary.textContent = `${value.from} · ${value.host}:${value.port}`;
     const source = document.createElement("span");
     source.className = "mail-state-source";
-    source.textContent = tr(
-      value.source === "saved"
-        ? "已保存"
-        : value.source === "bootstrap"
-          ? "来自服务器配置文件"
-          : value.source === "system"
-            ? "继承系统邮件"
-            : "继承全局邮箱",
-    );
+    source.textContent = tr(value.source === "saved" ? "已保存" : "继承全局邮箱");
     state.replaceChildren(summary, source);
     host.value = value.host;
     port.value = String(value.port);
@@ -3049,17 +3126,11 @@ function accountMailDialog(initial: "system" | "global" | "space" = "system") {
     showMail(result.mail || null);
     setAuthStatus(
       status,
-      result.mail
-        ? result.mail.source === "bootstrap"
-          ? "已读取服务器邮箱文件。可在这里保存为系统专用配置。"
-          : result.mail.source === "saved"
-            ? `已读取当前${scopeLabel}配置。`
-            : result.mail.source === "system"
-              ? "当前未单独保存，正在继承系统邮件。"
-              : "当前未单独保存，正在继承全局邮箱。"
-        : scope === "system"
-          ? "还没有保存系统邮箱，请填写下面的信息。"
-          : "还没有可用的发件邮箱，请填写下面的信息。",
+      result.mail?.source === "saved"
+        ? `已读取当前${scopeLabel}配置。`
+        : result.mail?.source === "global"
+          ? "当前未单独保存，正在继承全局邮箱。"
+          : "使用默认发件配置",
       "ok",
     );
   }
@@ -3195,7 +3266,6 @@ function accountDialog(mode = account.name ? "account" : "login", token = "") {
   if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
   if (mode === "account" || mode === "members")
     return accountSettingsDialog(mode, token);
-  if (mode === "systemMail") return accountMailDialog("system");
   if (mode === "globalMail" || mode === "global")
     return accountMailDialog("global");
   if (mode === "spaceMail" || mode === "mail")

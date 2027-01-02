@@ -318,6 +318,7 @@ export const embeds: Plugin[] = Object.entries(formats).map(
       dom.className = "ink-embed " + type;
       dom.contentEditable = "false";
       head.textContent = label;
+      if (type === "videoEmbed" || type === "audioEmbed") head.className = "media-heading";
       edit.type = "button";
       edit.textContent = tr("编辑");
       edit.onclick = () => {

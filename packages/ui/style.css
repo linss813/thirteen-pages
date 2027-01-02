@@ -1172,3 +1172,59 @@
 .ink [data-content-type="codeBlock"]:is(:hover, :focus-within) .scroll-holder {
   opacity: 1;
 }
+
+.ink .ink-embed:is(.videoEmbed, .audioEmbed) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  container-type: inline-size;
+  border: 1px solid #dce4ef;
+  border-radius: 12px;
+  box-shadow: 0 2px 6px #172c5108;
+  background: white;
+}
+.ink .ink-embed:is(.videoEmbed, .audioEmbed) > .media-heading:first-child {
+  display: flex;
+  position: static;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 38px;
+  padding: 5px 12px;
+  box-sizing: border-box;
+  color: #435675;
+  background: #f6f8fc;
+  font: 500 13px/1.5 system-ui;
+  border-bottom: 1px solid #e6ebf4;
+}
+.ink .ink-embed.videoEmbed > video {
+  width: 100%;
+  margin: 0;
+}
+.ink .media-heading button {
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: #315db9;
+}
+.ink .audioEmbed .ink-audio-player { padding: 10px 12px; }
+.ink .ink-volume input { width: clamp(48px, 17cqi, 96px); }
+@container (max-width: 440px) {
+  .ink .audioEmbed .ink-audio-wave { display: none; }
+  .ink .audioEmbed .ink-audio-player { padding: 6px; }
+}
+
+.ink .ink-callout > div:first-child {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  line-height: 1;
+}
+.ink .bn-editor [data-content-type="checkListItem"] > div[contenteditable="false"] {
+  display: flex;
+  height: 1lh;
+  align-items: center;
+}
+.ink .bn-editor [data-content-type="checkListItem"] input[type="checkbox"] {
+  margin: 0 10px 0 0;
+}

@@ -9,6 +9,8 @@ import {
   createElement,
   Plus,
   GripVertical,
+  Headphones,
+  Film,
   Bold,
   Italic,
   Underline,
@@ -451,11 +453,14 @@ export function controls(
       type === "audioEmbed" && o.uploadAudio
         ? document.createElement("input")
         : undefined;
-    if (type === "audioEmbed") {
-      field.classList.add("audio-url");
-      field.placeholder = tr("音频链接") + " · https://…";
+    if (type === "audioEmbed" || type === "videoEmbed") {
+      const audio = type === "audioEmbed";
+      panel.classList.add("media-form");
+      panel.querySelector("strong")!.prepend(createElement(audio ? Headphones : Film));
+      field.classList.add("media-url");
+      field.placeholder = "https://…";
       const help = document.createElement("div");
-      help.className = "audio-help";
+      help.className = "media-help";
       help.textContent = hint;
       field.after(help);
     }

@@ -1,4 +1,10 @@
 export const messages: Record<string, [string, string]> = {
+  使用默认发件配置: ["使用預設寄件設定", "Using default sender settings"],
+  "新空间默认继承全局邮箱。": ["新空間預設繼承全域信箱。", "New workspaces inherit the global mailbox."],
+  "仅用于当前空间的发信。": ["僅用於目前空間的寄件。", "Only used for this workspace."],
+  文档管理: ["文件管理", "Manage documents"],
+  搜索标题或文件夹: ["搜尋標題或資料夾", "Search titles or folders"],
+  全部文档: ["全部文件", "All documents"],
   存储位置: ["儲存位置", "Storage location"],
   全部替换: ["全部取代", "Replace all"],
   替换: ["取代", "Replace"],

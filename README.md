@@ -1,26 +1,28 @@
 # 十三页 · thirteen-pages
 
-TypeScript 块编辑器 SDK 与在线与本地工作区。独立页面与嵌入入口共用 BlockNote Core、Tiptap 与 ProseMirror。宿主可单独使用原生 JS、React、Vue 或 Shadow DOM 入口。
+基于 TypeScript 的块编辑器 SDK，支持在线和本地工作区。独立页面与嵌入入口共用 BlockNote Core、Tiptap 与 ProseMirror。宿主可单独使用原生 JS、React、Vue 或 Shadow DOM 入口。
 
-## v0.2 发行测试版
+## v0.3 发行测试版
 
 - 登录后默认进入在线空间。远程模式只读写服务器空间，桌面「仅本机使用」只读写内嵌本机服务的 `rooms` 文件，两者都不会把浏览器旧缓存当作默认文档库。
-- 每个空间分为「个人」和「协作」两个区域。新建文档一律先进入个人区，只有创建者可见、可整理；显式「分享到协作区」后，空间成员才能查看。协作文档可由创建者移回个人区；协作区只提供新建协作文件夹，不会在个人操作中自动创建协作文档。
+- 新空间在创建者的个人区提供《使用指南》，在协作区提供《协作指南》。两份文档都可以编辑和删除，删除后不会重复生成。
+- 在侧栏打开「文档管理」，按标题或文件夹搜索，按个人、协作和收藏筛选。可根据权限打开、收藏、移动、分享或删除文档。个人区仅本人可见。
+- 音视频卡片自动适应正文宽度。音频支持链接和最大 10 MB 的本地文件，直接播放的音频音量默认 50%。
 - 在线文档可拖入文件夹或拖回根目录。管理者可删除文档，原有链接随即失效。服务端保留已删除文档数据，界面暂不提供恢复操作。
 - 在标题栏直接改名。Ctrl/⌘ + F 查找正文，编辑者可单项或全部替换。侧栏搜索支持在线文档标题和正文。
 - 在「更多 → 翻译文章」切换原文和译文。简繁转换在本机运行，其他语种依赖浏览器内置翻译和语言包。原文和代码不会改写。允许导出时可保存译文副本。
 
-[下载桌面版和 SDK](https://github.com/linss813/thirteen-pages/releases/tag/v0.2) · [SDK 接入](docs/sdk.md)
+[下载桌面版和 SDK](https://github.com/linss813/thirteen-pages/releases/tag/v0.3) · [SDK 接入](docs/sdk.md)
 
 | 文件 | 使用方式 |
 | --- | --- |
-| ThirteenPages-0.2-win32-x64-setup.exe | Windows x64 安装版，运行安装程序 |
-| ThirteenPages-0.2-win32-x64.zip | Windows x64 便携版，解压后运行 Thirteen Pages.exe |
-| ThirteenPages-0.2-darwin-arm64.dmg | Apple 芯片 Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
-| ThirteenPages-0.2-darwin-arm64.zip | Apple 芯片 Mac 便携版，解压后打开 Thirteen Pages.app |
-| ThirteenPages-0.2-darwin-x64.dmg | Intel Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
-| ThirteenPages-0.2-darwin-x64.zip | Intel Mac 便携版，解压后打开 Thirteen Pages.app |
-| inkleaf-0.2.0.tgz | 安装到前端项目，包含 ESM 入口与类型声明 |
+| ThirteenPages-0.3-win32-x64-setup.exe | Windows x64 安装版，运行安装程序 |
+| ThirteenPages-0.3-win32-x64.zip | Windows x64 便携版，解压后运行 Thirteen Pages.exe |
+| ThirteenPages-0.3-darwin-arm64.dmg | Apple 芯片 Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
+| ThirteenPages-0.3-darwin-arm64.zip | Apple 芯片 Mac 便携版，解压后打开 Thirteen Pages.app |
+| ThirteenPages-0.3-darwin-x64.dmg | Intel Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
+| ThirteenPages-0.3-darwin-x64.zip | Intel Mac 便携版，解压后打开 Thirteen Pages.app |
+| inkleaf-0.3.0.tgz | 安装到前端项目，包含 ESM 入口与类型声明 |
 
 便携版已包含运行环境。将整个目录解压到可写位置，保留所有配套文件。Windows 安装程序按当前用户安装，无需管理员权限，会创建开始菜单和桌面快捷方式，并可在「设置 → 应用」或安装目录的 Uninstall.exe 卸载。macOS 安装版将应用拖入「应用程序」即可，需在系统设置中为未公证应用允许打开。测试版未做 Windows 发行签名或 Apple 公证，系统可能提示无法验证；可用发行页的 SHA256SUMS.txt 校验文件。
 
@@ -102,7 +104,7 @@ pnpm e2e
 
 公网部署请设置 `INK_PUBLIC_URL=https://你的域名`（不带结尾斜杠），同时代理网页和 WebSocket。账号和找回功能只接受配置的 HTTPS 来源及本机开发地址。服务为单进程；登录会话以 SHA-256 摘要保存在受保护数据目录的 `sessions.json` 中，重启或更新服务不会让有效会话失效。默认数据目录为 `~/.config/inkleaf/rooms`，可设置 `INK_ROOMS`。请将整个目录置于静态目录和仓库之外，限制访问并备份。
 
-编辑工具栏默认位于顶部栏下方的独立浅色横条，按钮超出时横向滚动或两侧渐隐，不显示浏览器原生滚动条。登录后从「更多 → 工具栏并回顶部栏 / 工具栏移到顶部栏下方」切换位置，「收起格式工具栏」可以折叠为「展开工具栏」小按钮；位置与折叠状态保存在当前浏览器。窄屏会自动收起权限、导出等按钮的文字，仅保留图标。
+格式工具栏固定在顶栏下方。点击左侧向上箭头收起整行，点击顶栏侧栏按钮旁的向下箭头恢复。浏览器记住折叠状态。窄屏可横向滚动或点击两侧箭头查看其余工具。
 
 ### 账号、空间与协作权限
 
@@ -114,7 +116,7 @@ pnpm e2e
 
 ### 邮件和管理恢复
 
-- 发件配置分为三个独立范围，统一在登录后的「账号与空间 → 系统邮件设置 / 全局邮箱设置 / 空间邮箱设置」中管理，登录页不提供管理员配置入口。每个窗口顶部也可直接切换范围。
+- 系统邮件由服务器管理员在后台配置。登录后可在「账号与空间」管理全局邮箱和空间邮箱。
 - **系统邮件**只负责账号安全：登录验证码、密码重置链接、管理员身份验证和系统测试邮件。它只读取 `systemMail`，未保存时仅回退到数据目录上一级的私有 `temporary-smtp.json`，不会跟随全局邮箱或空间邮箱。修改或清空全局邮箱不会改变系统邮件。
 - **全局邮箱**是可选的全空间默认发件配置。保存后才覆盖默认值；未保存或清除后沿用系统邮件。修改全局邮箱不会改变系统邮件。
 - **空间邮箱**仅供某个空间单独发信，由该空间创建者配置，不需要管理令牌；未配置或清除后优先继承全局邮箱，全局邮箱也不存在时沿用系统邮件。默认的全局邮箱就是系统邮件，但系统邮件永远不会反过来使用全局邮箱发送账号安全邮件。

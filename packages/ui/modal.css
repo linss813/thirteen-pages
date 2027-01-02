@@ -129,12 +129,12 @@
   margin-top: 14px;
   max-width: 100%;
 }
-.ink-modal textarea.ink-field.audio-url {
+.ink-modal textarea.ink-field.media-url {
   height: 68px;
   font: 14px/1.5 system-ui;
   resize: none;
 }
-.ink-modal .audio-help {
+.ink-modal .media-help {
   color: #697993;
   font: 12px/1.6 system-ui;
   margin-top: 6px;
@@ -168,4 +168,37 @@
 }
 .ink-modal input:hover::file-selector-button {
   background: #d9e5ff;
+}
+
+.ink-modal.media-form strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.ink-modal.media-form strong svg {
+  box-sizing: content-box;
+  width: 19px;
+  height: 19px;
+  padding: 8px;
+  border-radius: 10px;
+  color: #3262cc;
+  background: #edf3ff;
+}
+.ink-modal.media-form textarea.media-url {
+  box-sizing: border-box;
+  margin: 0;
+  min-height: 0;
+  height: 64px;
+  padding: 10px 12px;
+  border-radius: 9px;
+}
+.ink-modal.media-form .ink-actions {
+  border-top: 1px solid #e7ebf2;
+  padding-top: 14px;
+  margin-top: 18px;
+}
+.ink-modal.media-form .audio-upload input:hover {
+  border-color: #4676da;
+  cursor: pointer;
 }

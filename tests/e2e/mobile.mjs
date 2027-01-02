@@ -144,7 +144,7 @@ try {
       };
     };
     const top = document.querySelector("#top");
-    const bar = document.querySelector("#top #dock .ink-bar");
+    const bar = document.querySelector("main > #dock .ink-bar");
     const buttons = [...top.children]
       .filter(
         (el) =>
@@ -218,7 +218,7 @@ try {
   await roomSearch.waitFor({ state: "hidden" });
 
   // Reaching the end of the formatting toolbar removes the right-edge fade.
-  const bar = page.locator("#top #dock .ink-bar");
+  const bar = page.locator("main > #dock .ink-bar");
   await bar.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
   await page.waitForTimeout(150);
   const end = await bar.evaluate((el) => ({

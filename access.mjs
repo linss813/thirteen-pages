@@ -27,10 +27,12 @@ export function accessControl(dir, wss) {
     creator,
     createdBy,
     visibility = "personal",
+    guide,
   ) {
     const owner = token(),
       edit = legacy ? id : token();
     records[id] = {
+      guide,
       owner,
       creator,
       space,
