@@ -1,390 +1,541 @@
-#!/usr/bin/env node
-// Build the self-contained desktop packages from the release-known checkout.
-// The bundled web app and server are copied from this tree; Electron is downloaded
-// from the official release matching the workspace's installed version.
-import { execFileSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { execFileSync as run, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const out = path.join(root, "dist", "release");
-const desktopOut = path.join(root, "dist", "desktop");
-const required = ["dist/site/index.html", "dist/site/app.js", "server.mjs", "accounts.mjs", "access.mjs"];
-for (const file of required) if (!fs.existsSync(path.join(root, file))) {
-  console.error(`Missing ${file}. Run the web and server builds first.`);
-  process.exit(1);
-}
+const hashes = {
+  "darwin-arm64":
+    "84f1ec67f762bcdefc201c230cbbf289259e9e095ff7327094f6a3c9776a9cb2",
+  "darwin-x64":
+    "f95e531c5e2c6ecc4f867b9b8f3e5d636115e4f4cd55b34acc74ff43e6119a5b",
+  "win32-x64":
+    "ecd177071a451c969516cc945187ea1c9dcd5c95804c852081e8d36a994c7600",
+};
+const version = "45.8.3";
+const appVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+const selectedArch = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
+const skipInstallers = process.argv.includes("--portable-only");
 
-const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-const electronVersion = JSON.parse(fs.readFileSync(path.join(root, "node_modules", "electron", "package.json"), "utf8")).version;
-const arch = { arm64: "arm64", x64: "x64" };
-const targets = process.argv.slice(2).filter(arg => !arg.startsWith("--"));
-const requested = targets.length ? targets : [`darwin-${arch[process.arch] || "arm64"}`, "win32-x64"];
-const portableOnly = process.argv.includes("--portable-only");
-
-function run(command, args, options = {}) {
-  return execFileSync(command, args, { cwd: root, stdio: "inherit", ...options });
-}
-function capture(command, args, options = {}) {
-  return execFileSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, ...options }).trim();
-}
-async function download(url, destination) {
-  if (fs.existsSync(destination)) return;
-  console.log(`Downloading ${url}`);
-  const response = await fetch(url, { redirect: "follow" });
-  if (!response.ok) throw new Error(`Download failed: ${response.status} ${url}`);
-  fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.writeFileSync(destination, Buffer.from(await response.arrayBuffer()));
-}
-function sha256(file) {
-  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-}
-async function verifiedDownload(url, checksumUrl, destination, filename) {
-  const expected = (await (await fetch(checksumUrl)).text()).split(/\r?\n/)
-    .find(line => line.trim().split(/\s+/).pop() === filename)?.trim().split(/\s+/)[0];
-  if (!expected) throw new Error(`No checksum for ${filename}`);
-  await download(url, destination);
-  const actual = sha256(destination);
-  if (actual !== expected) {
-    fs.rmSync(destination, { force: true });
-    throw new Error(`Checksum mismatch for ${filename}: ${actual} != ${expected}`);
-  }
+for (const arch of Object.keys(hashes)) {
+  if (selectedArch && arch !== selectedArch) continue;
+  const mac = arch.startsWith("darwin");
+  const portable = buildApp(arch, false);
+  console.log(mac ? buildMacDmg(portable, "portable") : buildWindowsPortable(portable));
+  if (skipInstallers) continue;
+  const installed = buildApp(arch, true);
+  console.log(
+    mac ? buildMacDmg(installed, "installed") : buildWindowsInstaller(installed),
+  );
 }
 
-function copyApp(source, destination) {
-  fs.cpSync(source, destination, { recursive: true, preserveTimestamps: true });
-}
-function runtimeFiles(targetDir) {
-  const resources = path.join(targetDir, "resources");
-  fs.mkdirSync(path.join(resources, "site"), { recursive: true });
-  fs.cpSync(path.join(root, "dist", "site"), path.join(resources, "site"), { recursive: true });
-  for (const file of ["server.mjs", "accounts.mjs", "access.mjs", "room-owner.mjs"]) {
-    const source = path.join(root, file);
-    if (fs.existsSync(source)) fs.copyFileSync(source, path.join(resources, file));
-  }
-  fs.copyFileSync(path.join(root, "desktop", "runtime-server.mjs"), path.join(resources, "runtime-server.mjs"));
-  for (const name of ["room-blobs", "room-grants.mjs", "room-account.mjs", "room-policy.mjs", "ip-region.mjs", "mail-delivery.mjs", "geoip-country"]) {
-    const source = path.join(root, name);
-    if (fs.existsSync(source)) fs.cpSync(source, path.join(resources, name), { recursive: true, dereference: true });
-  }
-  fs.writeFileSync(path.join(resources, "package.json"), JSON.stringify({ name: "thirteen-pages-runtime", version: pkg.version, private: true, type: "module" }, null, 2));
-  fs.writeFileSync(path.join(resources, "public-url"), "https://example.invalid\n");
-  fs.rmSync(path.join(resources, "default_app.asar"), { force: true });
-  trimNodeModules(resources);
-}
+function buildApp(arch, installed) {
+  const mac = arch.startsWith("darwin");
+  const name = "electron-v" + version + "-" + arch + ".zip";
+  const archive = "dist/runtime/" + name;
+  fs.mkdirSync("dist/runtime", { recursive: true });
+  fs.mkdirSync("dist/release", { recursive: true });
+  if (!fs.existsSync(archive))
+    run(
+      "curl",
+      [
+        "-fSL",
+        "--retry",
+        "3",
+        "https://github.com/electron/electron/releases/download/v" +
+          version +
+          "/" +
+          name,
+        "-o",
+        archive,
+      ],
+      { stdio: "inherit" },
+    );
+  if (
+    createHash("sha256").update(fs.readFileSync(archive)).digest("hex") !==
+    hashes[arch]
+  )
+    throw Error("Invalid archive " + archive);
 
-// Keep only runtime files for the server's production dependencies. This does
-// not alter node_modules in the checkout and preserves package licenses.
-function trimNodeModules(resources) {
-  const dest = path.join(resources, "node_modules");
+  // Portable and installed builds are separate app bundles: their channel
+  // marker decides whether data lives beside the app or in appData.
+  const folder =
+    "ThirteenPages-" + appVersion + "-" + arch + (installed ? "-installed" : "");
+  const dir = path.resolve("dist/desktop", folder);
+  if (fs.existsSync(path.join(dir, "ThirteenPagesData")))
+    throw Error("Move user data out of build directory first: " + dir);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  run("unzip", ["-q", archive, "-d", dir]);
+  const app = dir + "/Thirteen Pages.app";
+  if (mac) {
+    fs.renameSync(dir + "/Electron.app", app);
+    for (const [key, value] of Object.entries({
+      CFBundleName: "Thirteen Pages",
+      CFBundleDisplayName: "十三页",
+      CFBundleIdentifier: "com.linss813.thirteenpages",
+      CFBundleShortVersionString: appVersion,
+      CFBundleVersion: "5",
+    }))
+      run("plutil", [
+        "-replace",
+        key,
+        "-string",
+        value,
+        app + "/Contents/Info.plist",
+      ]);
+  } else fs.renameSync(dir + "/electron.exe", dir + "/Thirteen Pages.exe");
+  const resources = mac ? app + "/Contents/Resources" : dir + "/resources";
+  fs.rmSync(resources + "/default_app.asar", { force: true });
+  const dest = resources + "/app";
   fs.mkdirSync(dest, { recursive: true });
-  const runtimeDeps = ["ws", "yjs", "y-protocols", "lib0", "nodemailer"];
-  const copied = new Set();
-  function copyDependency(name) {
-    if (copied.has(name)) return;
-    const source = path.join(root, "node_modules", name);
-    if (!fs.existsSync(source)) throw new Error(`Missing runtime dependency ${name}`);
-    fs.mkdirSync(path.dirname(path.join(dest, name)), { recursive: true });
-    fs.cpSync(source, path.join(dest, name), {
-      recursive: true, dereference: true,
-      filter: src => !/(?:^|\/)(?:\.cache|test|tests|__tests__|docs?|example|examples)(?:\/|$)|\.d\.ts$|\.map$|\.md$/i.test(src.slice(source.length).replaceAll(path.sep, "/")),
+  fs.writeFileSync(
+    dest + "/package.json",
+    JSON.stringify({
+      name: "thirteen-pages",
+      version: appVersion,
+      main: "main.cjs",
+      thirteenPagesChannel: installed ? "installed" : "portable",
+    }),
+  );
+  for (const file of [
+    "desktop/main.cjs",
+    "desktop/config.cjs",
+    "desktop/preload.cjs",
+    "desktop/setup.html",
+    "server.mjs",
+    "access.mjs",
+    "accounts.mjs",
+    "deployment.mjs",
+  ])
+    fs.copyFileSync(file, dest + "/" + path.basename(file));
+  fs.writeFileSync(
+    dest + "/region.mjs",
+    'export const pageRegion=()=>"",proxyListener=()=>{};',
+  );
+  fs.cpSync(process.env.INK_BUILD_SITE || "dist/site", dest + "/site", {
+    recursive: true,
+    // Packaged workspaces are served on localhost. The .gz siblings in
+    // dist/site are transport copies for the public server, not runtime input.
+    filter: (source) => !source.endsWith(".gz"),
+  });
+  const seen = new Set();
+  function include(name, from) {
+    const require = createRequire(pathToFileURL(from));
+    let src;
+    try {
+      src = path.dirname(fs.realpathSync(require.resolve(name + "/package.json")));
+    } catch {
+      src = path.dirname(fs.realpathSync(require.resolve(name)));
+      while (!fs.existsSync(src + "/package.json")) {
+        if (path.dirname(src) === src) throw Error("Cannot locate " + name);
+        src = path.dirname(src);
+      }
+    }
+    const key = src + "->" + name;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const target = dest + "/node_modules/" + name;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const discardedDirectories = new Set([
+      "test",
+      "tests",
+      "__tests__",
+      "spec",
+      "docs",
+      "doc",
+      "example",
+      "examples",
+      "benchmark",
+      "benchmarks",
+      "coverage",
+      ".github",
+    ]);
+    const discardedExtensions = new Set([
+      ".map",
+      ".ts",
+      ".tsx",
+      ".md",
+      ".markdown",
+      ".cc",
+      ".cpp",
+      ".c",
+      ".h",
+      ".hpp",
+      ".gyp",
+      ".gypi",
+      ".mk",
+      ".yml",
+      ".yaml",
+      ".toml",
+      ".log",
+      ".flow",
+    ]);
+    fs.cpSync(src, target, {
+      recursive: true,
+      filter: (p) => {
+        const relative = path.relative(src, p);
+        if (!relative) return true;
+        const base = path.basename(p);
+        if (base === "node_modules" || discardedDirectories.has(base))
+          return false;
+        // The embedded server only loads the CommonJS yjs build.
+        if (
+          (name === "yjs" && base === "src") ||
+          (name === "yjs" &&
+            relative === path.join("dist", "yjs.mjs"))
+        )
+          return false;
+        if (discardedExtensions.has(path.extname(base).toLowerCase()))
+          return false;
+        if (/^(?:test|tests|spec|bench)[._-].*\.(?:js|cjs|mjs)$/i.test(base))
+          return false;
+        return true;
+      },
     });
-    copied.add(name);
-    const manifest = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
-    for (const dependency of Object.keys(manifest.dependencies || {})) copyDependency(dependency);
+    const meta = JSON.parse(fs.readFileSync(src + "/package.json"));
+    // Optional modules are not used by the local server (notably
+    // y-leveldb/leveldown, which y-websocket can load only when explicitly
+    // configured). Do not ship their native builds and development trees.
+    for (const dep of Object.keys(meta.dependencies || {})) include(dep, src + "/package.json");
   }
-  for (const dependency of runtimeDeps) copyDependency(dependency);
+  for (const dep of ["yjs", "y-websocket", "ws", "sirv", "nodemailer"])
+    include(dep, path.resolve("package.json"));
+  fs.copyFileSync("README.md", dir + "/README.md");
+  if (mac) pruneMacRuntime(app);
+  else pruneWindowsRuntime(dir);
+  if (mac) run("codesign", ["--force", "--deep", "--sign", "-", app]);
+  return { arch, mac, installed, dir, folder, app };
 }
 
-function xmlEscape(value) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+function pruneMacRuntime(app) {
+  const resources =
+    app +
+    "/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources";
+  const keptLocales = new Set(["en.lproj", "zh_CN.lproj", "zh_TW.lproj"]);
+  for (const entry of fs.readdirSync(resources))
+    if (entry.endsWith(".lproj") && !keptLocales.has(entry))
+      fs.rmSync(path.join(resources, entry), { recursive: true, force: true });
+  // The optional Vulkan software fallback is not used by the normal macOS
+  // renderer and costs ~16 MB per architecture. The application is re-signed
+  // below after these two sealed files are removed.
+  const libraries =
+    app +
+    "/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries";
+  for (const name of ["libvk_swiftshader.dylib", "vk_swiftshader_icd.json"])
+    fs.rmSync(path.join(libraries, name), { force: true });
+  // Squirrel/Mantle/ReactiveObjC are linked by Electron and must remain in
+  // the bundle; deleting them causes a dyld failure at launch.
 }
 
-function buildMacInstaller(archName, portable, outputDir, payload, iconFile) {
-  const build = path.join(desktopOut, `installer-${archName}-${portable ? "portable" : "installed"}`);
-  fs.rmSync(build, { recursive: true, force: true });
-  const app = path.join(build, "Thirteen Pages Setup.app");
-  const contents = path.join(app, "Contents");
-  fs.mkdirSync(path.join(contents, "MacOS"), { recursive: true });
-  fs.mkdirSync(path.join(contents, "Resources"), { recursive: true });
-  fs.copyFileSync(path.join(root, "desktop", `installer-${archName}`), path.join(contents, "MacOS", "ThirteenPagesSetup"));
-  fs.chmodSync(path.join(contents, "MacOS", "ThirteenPagesSetup"), 0o755);
-  if (iconFile) fs.copyFileSync(iconFile, path.join(contents, "Resources", "AppIcon.icns"));
-  fs.copyFileSync(payload, path.join(contents, "Resources", "payload.tar.xz"));
-  fs.writeFileSync(path.join(contents, "PkgInfo"), "APPL????");
-  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+function pruneWindowsRuntime(dir) {
+  const locales = path.join(dir, "locales");
+  const kept = new Set(["en-US.pak", "zh-CN.pak", "zh-TW.pak"]);
+  for (const entry of fs.readdirSync(locales))
+    if (!kept.has(entry)) fs.rmSync(path.join(locales, entry), { force: true });
+}
+
+function buildWindowsPortable(built) {
+  const output = path.resolve(
+    "dist/release",
+    "ThirteenPages-" + appVersion + "-" + built.arch + "-portable.7z",
+  );
+  fs.rmSync(output, { force: true });
+  const sevenZip = findSevenZip();
+  run(
+    sevenZip,
+    [
+      "a",
+      "-t7z",
+      "-mx=9",
+      "-m0=lzma2:d=256m",
+      "-mmt=on",
+      output,
+      built.folder,
+    ],
+    { cwd: path.dirname(built.dir), stdio: "inherit" },
+  );
+  return output;
+}
+
+function buildMacDmg(built, channel) {
+  const portable = channel === "portable";
+  const dmg = path.resolve(
+    "dist/release",
+    "ThirteenPages-" +
+      appVersion +
+      "-" +
+      built.arch +
+      (portable ? "-portable.dmg" : ".dmg"),
+  );
+  const stage = path.resolve(
+    "dist/desktop",
+    ".dmg-stage-" + built.arch + "-" + channel,
+  );
+  fs.rmSync(stage, { recursive: true, force: true });
+  fs.mkdirSync(stage, { recursive: true });
+  try {
+    const installer = path.join(stage, portable ? "十三页便携版.app" : "安装十三页.app");
+    const contents = installer + "/Contents";
+    const macOS = contents + "/MacOS";
+    const resources = contents + "/Resources";
+    fs.mkdirSync(macOS, { recursive: true });
+    fs.mkdirSync(resources, { recursive: true });
+    const payload = resources + "/payload.tar.xz";
+    compressMacPayload(built, payload);
+    fs.copyFileSync(
+      built.app + "/Contents/Resources/electron.icns",
+      resources + "/AppIcon.icns",
+    );
+    fs.writeFileSync(
+      contents + "/Info.plist",
+      `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>CFBundleDisplayName</key><string>${portable ? "十三页便携版" : "安装十三页"}</string>
   <key>CFBundleExecutable</key><string>ThirteenPagesSetup</string>
-  <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>com.linss813.thirteenpages.installer</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Thirteen Pages Setup</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${xmlEscape(pkg.version)}</string>
-  <key>CFBundleVersion</key><string>${xmlEscape(pkg.version)}</string>
+  <key>CFBundleShortVersionString</key><string>${appVersion}</string>
+  <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>TPChannel</key><string>${portable ? "portable" : "installed"}</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>TPChannel</key><string>${channel}</string>
 </dict></plist>
-`;
-  fs.writeFileSync(path.join(contents, "Info.plist"), plist);
-  run("codesign", ["--force", "--deep", "--sign", "-", app]);
-  const dmg = path.join(outputDir, `${portable ? "ThirteenPages" : "ThirteenPages-Installer"}-${pkg.version}-darwin-${archName}${portable ? "-portable" : ""}.dmg`);
-  fs.rmSync(dmg, { force: true });
-  try {
-    run("hdiutil", ["create", "-volname", portable ? "十三页便携版" : "安装十三页", "-srcfolder", build, "-ov", "-format", "UDZO", "-imagekey", "lzma", dmg]);
-  } catch (error) {
-    // The UDZO format with LZMA is not supported on every macOS version.
-    run("hdiutil", ["create", "-volname", portable ? "十三页便携版" : "安装十三页", "-srcfolder", build, "-ov", "-format", "UDZO", dmg]);
+`,
+    );
+    const executable = macOS + "/ThirteenPagesSetup";
+    // Objective-C only needs the system Cocoa SDK, so either macOS
+    // architecture can be built even with Command Line Tools alone.
+    const clangEnvironment = { ...process.env };
+    if (
+      !clangEnvironment.DEVELOPER_DIR &&
+      fs.existsSync("/Library/Developer/CommandLineTools")
+    )
+      clangEnvironment.DEVELOPER_DIR = "/Library/Developer/CommandLineTools";
+    run(
+      "/usr/bin/clang",
+      [
+        "-O",
+        "-fobjc-arc",
+        "-target",
+        built.arch === "darwin-arm64"
+          ? "arm64-apple-macos12.0"
+          : "x86_64-apple-macos12.0",
+        "-framework",
+        "Cocoa",
+        "desktop/mac-installer.m",
+        "-o",
+        executable,
+      ],
+      { env: clangEnvironment, stdio: "inherit" },
+    );
+    fs.chmodSync(executable, 0o755);
+    run("codesign", ["--force", "--deep", "--sign", "-", installer]);
+    fs.rmSync(dmg, { force: true });
+    run(
+      "hdiutil",
+      [
+        "create",
+        "-quiet",
+        "-volname",
+        "十三页 " + appVersion + (portable ? " 便携版" : " 安装程序"),
+        "-srcfolder",
+        stage,
+        "-ov",
+        "-format",
+        "UDZO",
+        dmg,
+      ],
+      { stdio: "inherit" },
+    );
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
   }
   return dmg;
 }
 
-function buildMacDmg(targetDir, archName, outputDir) {
-  const portable = Boolean(targetDir._portable);
-  // All mac targets use the tiny, AppKit-only Objective-C launcher. It can be
-  // cross-compiled for both arm64 and x64 with the installed Command Line Tools.
-  const launcher = path.join(desktopOut, `installer-${archName}`);
-  fs.mkdirSync(desktopOut, { recursive: true });
-  const env = { ...process.env };
-  if (!env.DEVELOPER_DIR && fs.existsSync("/Library/Developer/CommandLineTools/usr/bin/clang")) {
-    env.DEVELOPER_DIR = "/Library/Developer/CommandLineTools";
-  }
-  run("clang", ["-O", "-fobjc-arc", "-target", `${archName}-apple-macos12.0`, "-framework", "Cocoa", path.join(root, "desktop", "mac-installer.m"), "-o", launcher], { env });
-  const payload = path.join(desktopOut, `payload-${archName}-${portable ? "portable" : "installed"}.tar.xz`);
-  console.log(`Compressing macOS ${archName} ${portable ? "portable" : "installed"} payload...`);
-  run("tar", ["-cJf", payload, "-C", targetDir, "Thirteen Pages.app"]);
-  const iconSource = path.join(targetDir, "Thirteen Pages.app", "Contents", "Resources", "default_app.ico");
-  const logoPath = fs.existsSync(iconSource) ? iconSource : path.join(targetDir, "Thirteen Pages.app", "Contents", "Resources", "app", "app.png");
-  const iconset = path.join(desktopOut, `installer-${archName}-${portable ? "portable" : "installed"}.iconset`);
-  fs.rmSync(iconset, { recursive: true, force: true });
-  fs.mkdirSync(iconset, { recursive: true });
-  for (const size of [16, 32, 128, 256, 512]) {
-    run("sips", ["-z", String(size), String(size), logoPath, "--out", path.join(iconset, `icon_${size}x${size}.png`)], { stdio: "ignore" });
-    if (size <= 512) run("sips", ["-z", String(size * 2), String(size * 2), logoPath, "--out", path.join(iconset, `icon_${size}x${size}@2x.png`)], { stdio: "ignore" });
-  }
-  const iconFile = path.join(desktopOut, `installer-${archName}.icns`);
-  run("iconutil", ["-c", "icns", iconset, "-o", iconFile]);
-  const dmg = buildMacInstaller(archName, portable, outputDir, payload, iconFile);
-  const name = path.basename(dmg);
-  const finalDmg = path.join(outputDir, `ThirteenPages-${pkg.version}-darwin-${archName}${portable ? "-portable" : ""}.dmg`);
-  fs.renameSync(dmg, finalDmg);
-  // Keep the launcher and payload for release diagnostics, but never publish raw .app zips.
-  fs.rmSync(path.join(outputDir, name), { force: true });
-  return finalDmg;
+function compressMacPayload(built, output) {
+  const xz = findXz();
+  const filter = built.arch === "darwin-arm64" ? "--arm64" : "--x86";
+  const command =
+    "set -o pipefail; " +
+    "/usr/bin/tar -cf - -C " +
+    shellQuote(path.dirname(built.app)) +
+    " " +
+    shellQuote(path.basename(built.app)) +
+    " | " +
+    shellQuote(xz) +
+    " " +
+    filter +
+    " --lzma2=preset=9e,dict=256MiB -c > " +
+    shellQuote(output);
+  run("/bin/bash", ["-c", command], { stdio: "inherit" });
 }
 
-async function buildMac(platformArch) {
-  const archName = platformArch.split("-")[1];
-  const outputDir = out;
-  fs.mkdirSync(outputDir, { recursive: true });
-  fs.mkdirSync(desktopOut, { recursive: true });
-  const zipName = `electron-v${electronVersion}-darwin-${archName}-zip.zip`;
-  const cache = path.join(desktopOut, "cache");
-  const zipPath = path.join(cache, zipName);
-  await verifiedDownload(`https://github.com/electron/electron/releases/download/v${electronVersion}/${zipName}`, `https://github.com/electron/electron/releases/download/v${electronVersion}/SHASUMS256.txt`, zipPath, zipName);
-  for (const portable of [true, false]) {
-    const targetDir = path.join(desktopOut, `ThirteenPages-${platformArch}-${portable ? "portable" : "installed"}`);
-    fs.rmSync(targetDir, { recursive: true, force: true });
-    fs.mkdirSync(targetDir, { recursive: true });
-    run("unzip", ["-q", zipPath, "-d", targetDir]);
-    const appName = fs.readdirSync(targetDir).find(name => name.endsWith(".app"));
-    if (!appName) throw new Error("Electron archive did not contain an app");
-    const originalApp = path.join(targetDir, appName);
-    const finalApp = path.join(targetDir, "Thirteen Pages.app");
-    if (originalApp !== finalApp) fs.renameSync(originalApp, finalApp);
-    const contents = path.join(finalApp, "Contents");
-    const resources = path.join(contents, "Resources");
-    runtimeFiles(path.join(targetDir, "_runtime"));
-    fs.cpSync(path.join(targetDir, "_runtime"), resources, { recursive: true });
-    fs.rmSync(path.join(targetDir, "_runtime"), { recursive: true, force: true });
-    fs.copyFileSync(path.join(root, "desktop", "main.mjs"), path.join(resources, "main.mjs"));
-    fs.mkdirSync(path.join(resources, "app"), { recursive: true });
-    for (const file of ["preload.cjs", "setup.html", "setup.js", "setup.css", "icon.png", "icon.icns", "icon.ico"]) {
-      const source = path.join(root, "desktop", file);
-      if (fs.existsSync(source)) fs.copyFileSync(source, path.join(resources, "app", file));
-    }
-    const infoPath = path.join(contents, "Info.plist");
-    let infoText = capture("/usr/libexec/PlistBuddy", ["-c", "Print", infoPath], { stdio: ["ignore", "pipe", "ignore"] });
-    const replaceValue = (key, value) => {
-      infoText = infoText.replace(new RegExp(`<key>${key}</key>\\s*<string>[^<]*</string>`), `<key>${key}</key><string>${value}</string>`);
-    };
-    replaceValue("CFBundleDisplayName", "十三页");
-    replaceValue("CFBundleName", "Thirteen Pages");
-    replaceValue("CFBundleIdentifier", "com.linss813.thirteenpages");
-    replaceValue("CFBundleShortVersionString", pkg.version);
-    replaceValue("CFBundleVersion", pkg.version);
-    infoText = infoText.replace("</dict>", `  <key>LSMinimumSystemVersion</key><string>12.0</string>\n  <key>TPChannel</key><string>${portable ? "portable" : "installed"}</string>\n</dict>`);
-    fs.writeFileSync(infoPath, infoText);
-    fs.copyFileSync(path.join(root, "desktop", "icon.icns"), path.join(resources, "icon.icns"));
-    const helperName = `Electron Helper${archName === "arm64" ? "" : ""}`;
-    // Rename the standard helpers without touching their code signatures yet; we sign ad-hoc afterwards.
-    for (const name of fs.readdirSync(path.join(contents, "Frameworks"))) {
-      if (name.includes("Electron Helper")) {
-        const renamed = name.replaceAll("Electron Helper", "Thirteen Pages Helper");
-        if (name !== renamed) fs.renameSync(path.join(contents, "Frameworks", name), path.join(contents, "Frameworks", renamed));
-      }
-    }
-    // Rename the main executable, then prune optional libraries, docs, tests,
-    // source maps, and duplicate compressed static files before signing.
-    const electronBinary = path.join(contents, "MacOS", "Electron");
-    const mainBinary = path.join(contents, "MacOS", "Thirteen Pages");
-    const binaryPayload = path.join(contents, "MacOS", "Thirteen Pages Helper");
-    if (fs.existsSync(mainBinary)) fs.rmSync(mainBinary);
-    fs.renameSync(electronBinary, mainBinary);
-    replaceValue("CFBundleExecutable", "Thirteen Pages");
-    fs.writeFileSync(infoPath, infoText);
-    for (const name of fs.readdirSync(path.join(contents, "Frameworks"), { withFileTypes: true })) {
-      if (name.isDirectory() && name.name.includes("Thirteen Pages Helper")) {
-        const helperContents = path.join(contents, "Frameworks", name.name, "Contents");
-        if (fs.existsSync(path.join(helperContents, "Info.plist"))) {
-          const helperInfo = path.join(helperContents, "Info.plist");
-          try {
-            run("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleIdentifier com.linss813.thirteenpages.helper", helperInfo], { stdio: "ignore" });
-          } catch {}
-        }
-      }
-    }
-    // Main app and helper bundle IDs: Electron validates helper IDs against the main bundle.
-    const helperApps = fs.readdirSync(path.join(contents, "Frameworks")).filter(name => name.startsWith("Thirteen Pages Helper") && name.endsWith(".app"));
-    for (const helper of helperApps) {
-      const suffix = helper === "Thirteen Pages Helper.app" ? "" : "." + helper.replace("Thirteen Pages Helper (", "").replace(").app", "").toLowerCase();
-      const helperInfo = path.join(contents, "Frameworks", helper, "Contents", "Info.plist");
-      try {
-        run("/usr/libexec/PlistBuddy", ["-c", `Set :CFBundleIdentifier com.linss813.thirteenpages.helper${suffix}`, helperInfo], { stdio: "ignore" });
-      } catch {}
-    }
-    // Remove unused locales and developer resources to reduce package size.
-    const lprojDir = path.join(resources, "lproj");
-    if (fs.existsSync(lprojDir)) {}
-    for (const locale of fs.readdirSync(resources).filter(name => name.endsWith(".lproj") && !/^(zh_CN|zh_TW|en|Base)\.lproj$/.test(name))) {
-      fs.rmSync(path.join(resources, locale), { recursive: true, force: true });
-    }
-    for (const name of ["LICENSE", "LICENSES.chromium.html"]) {
-      const file = path.join(contents, "Resources", name);
-      if (fs.existsSync(file) && name === "LICENSE") fs.rmSync(file, { force: true });
-    }
-    if (fs.existsSync(binaryPayload)) {
-      // no-op legacy placeholder
-    }
-    // Remove the main executable's linked dependencies on unused optional modules.
-    const trimEngine = path.join(root, "desktop", "trim-runtime.mjs");
-    if (fs.existsSync(trimEngine)) run(process.execPath, [trimEngine, resources, finalApp]);
-    run("codesign", ["--force", "--deep", "--sign", "-", finalApp]);
-    const dmg = buildMacDmg(Object.assign(finalApp, { _portable: portable }), archName, outputDir);
-    if (!portable) {
-      // Installed edition additionally produces a compact payload DMG name expected by release assets.
-    }
-    if (portable) {
-      const portableDmg = path.join(outputDir, `ThirteenPages-${pkg.version}-darwin-${archName}-portable.dmg`);
-      if (dmg !== portableDmg) {
-        fs.rmSync(portableDmg, { force: true });
-        fs.copyFileSync(dmg, portableDmg);
-      }
-      // Keep the lightweight payload DMG only (it is the portable launcher itself).
-      if (dmg !== portableDmg) fs.rmSync(dmg, { force: true });
-    }
-    // Final naming: installed edition is ThirteenPages-<version>-darwin-<arch>.dmg
-    const expected = path.join(outputDir, `ThirteenPages-${pkg.version}-darwin-${archName}${portable ? "-portable" : ""}.dmg`);
-    if (fs.existsSync(dmg) && dmg !== expected) {
-      fs.renameSync(dmg, expected);
-      const alias = path.join(outputDir, `ThirteenPages-Installer-${pkg.version}-darwin-${archName}.dmg`);
-      if (fs.existsSync(alias)) fs.rmSync(alias, { force: true });
-    }
-  }
+function shellQuote(value) {
+  return "'" + String(value).replaceAll("'", "'\\''") + "'";
 }
 
-async function buildWindows() {
-  const archName = "x64";
-  fs.mkdirSync(out, { recursive: true });
-  fs.mkdirSync(desktopOut, { recursive: true });
-  const zipName = `electron-v${electronVersion}-win32-${archName}-zip.zip`;
-  const cache = path.join(desktopOut, "cache");
-  const zipPath = path.join(cache, zipName);
-  await verifiedDownload(`https://github.com/electron/electron/releases/download/v${electronVersion}/${zipName}`, `https://github.com/electron/electron/releases/download/v${electronVersion}/SHASUMS256.txt`, zipPath, zipName);
-  const targetDir = path.join(desktopOut, `ThirteenPages-win32-${archName}`);
-  fs.rmSync(targetDir, { recursive: true, force: true });
-  fs.mkdirSync(targetDir, { recursive: true });
-  run("unzip", ["-q", zipPath, "-d", targetDir]);
-  const electronExe = path.join(targetDir, "electron.exe");
-  const mainExe = path.join(targetDir, "Thirteen Pages.exe");
-  if (fs.existsSync(mainExe)) fs.rmSync(mainExe, { force: true });
-  fs.renameSync(electronExe, mainExe);
-  const resources = path.join(targetDir, "resources");
-  fs.rmSync(resources, { recursive: true, force: true });
-  runtimeFiles(path.join(targetDir, "_runtime"));
-  fs.cpSync(path.join(targetDir, "_runtime"), resources, { recursive: true });
-  fs.rmSync(path.join(targetDir, "_runtime"), { recursive: true, force: true });
-  fs.copyFileSync(path.join(root, "desktop", "main.mjs"), path.join(resources, "main.mjs"));
-  fs.mkdirSync(path.join(resources, "app"), { recursive: true });
-  for (const file of ["preload.cjs", "setup.html", "setup.js", "setup.css", "icon.png", "icon.icns", "icon.ico"]) {
-    const source = path.join(root, "desktop", file);
-    if (fs.existsSync(source)) fs.copyFileSync(source, path.join(resources, "app", file));
+function findSevenZip() {
+  for (const candidate of [
+    process.env.INK_7ZZ,
+    "7zz",
+    "/opt/homebrew/bin/7zz",
+    "/usr/local/bin/7zz",
+  ]) {
+    if (!candidate) continue;
+    const probe = spawnSync(candidate, ["i"], { encoding: "utf8" });
+    if (probe.status === 0) return candidate;
   }
-  const trimEngine = path.join(root, "desktop", "trim-runtime.mjs");
-  if (fs.existsSync(trimEngine)) run(process.execPath, [trimEngine, resources, targetDir]);
-  // Remove unused locales and optional binaries from the Windows payload.
-  for (const locale of fs.readdirSync(path.join(targetDir, "locales")).filter(name => !/^(zh-CN|zh-TW|en-US)\.pak$/.test(name))) {
-    fs.rmSync(path.join(targetDir, "locales", locale), { force: true });
+  throw Error(
+    "未找到 7zz。请先安装 7-Zip（例如 macOS 执行 brew install sevenzip，或设置 INK_7ZZ 指向 7zz 可执行文件）。",
+  );
+}
+
+function findXz() {
+  for (const candidate of [
+    process.env.INK_XZ,
+    "xz",
+    "/opt/homebrew/bin/xz",
+    "/usr/local/bin/xz",
+    "/usr/bin/xz",
+  ]) {
+    if (!candidate) continue;
+    const probe = spawnSync(candidate, ["--version"], { encoding: "utf8" });
+    if (probe.status === 0) return candidate;
   }
-  for (const name of ["LICENSE", "LICENSES.chromium.html", "version"]) {
-    const file = path.join(targetDir, name);
-    if (fs.existsSync(file) && name !== "LICENSE") fs.rmSync(file, { force: true });
-  }
-  const portable = path.join(out, `ThirteenPages-${pkg.version}-win32-${archName}-portable.7z`);
-  fs.rmSync(portable, { force: true });
-  const sevenZip = process.env.INK_7ZZ || "7zz";
-  run(sevenZip, ["a", "-t7z", "-m0=lzma2", "-mx=9", "-md=128m", "-mfb=273", "-mmt=on", "-bd", "-y", portable, "."], { cwd: targetDir });
-  if (!portableOnly) {
-    const installer = path.join(out, `ThirteenPages-${pkg.version}-win32-${archName}-setup.exe`);
-    fs.rmSync(installer, { force: true });
-    const script = path.join(desktopOut, "installer.nsi");
-    const escaped = source => source.replaceAll("$", "$$");
-    fs.writeFileSync(script, `Unicode True
+  throw Error(
+    "未找到支持 ARM64/BCJ 的 xz。请先安装 xz（例如 macOS 执行 brew install xz，或设置 INK_XZ）。",
+  );
+}
+
+function buildWindowsInstaller(built) {
+  const output = path.resolve(
+    "dist/release",
+    "ThirteenPages-" + appVersion + "-" + built.arch + "-setup.exe",
+  );
+  const script = path.resolve("dist/desktop", ".installer-win32-x64.nsi");
+  const source = built.dir.split(path.sep).join("/");
+  fs.writeFileSync(
+    script,
+    "\uFEFF" +
+      `Unicode true
+ManifestDPIAware true
 SetCompressor /SOLID /FINAL lzma
 SetCompressorDictSize 128
-Name "十三页 ${pkg.version}"
+Name "十三页"
+Caption "十三页 v${appVersion} 安装程序"
+BrandingText "十三页 · thirteen-pages"
+OutFile "${output.replaceAll(path.sep, "/")}"
 InstallDir "$LOCALAPPDATA\\Programs\\Thirteen Pages"
-OutFile "${escaped(installer)}"
+InstallDirRegKey HKCU "Software\\ThirteenPages" "InstallDir"
 RequestExecutionLevel user
-Page directory
-Page instfiles
-Section "Install"
+
+!include "MUI2.nsh"
+!define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "欢迎安装十三页"
+!define MUI_WELCOMEPAGE_TEXT "这个向导将把十三页 v${appVersion} 安装到你的电脑。\\r\\n\\r\\n安装版会把文档、账号和登录状态保存在当前用户的应用数据目录中；卸载时不会删除这些数据。"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\\Thirteen Pages.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "启动十三页"
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "English"
+
+Section "十三页" SecMain
+  SectionIn RO
   SetOutPath "$INSTDIR"
-  File /r "${escaped(targetDir)}\\*"
-  CreateShortcut "$DESKTOP\\十三页.lnk" "$INSTDIR\\Thirteen Pages.exe"
-  CreateDirectory "$SMPROGRAMS\\十三页"
-  CreateShortcut "$SMPROGRAMS\\十三页\\十三页.lnk" "$INSTDIR\\Thirteen Pages.exe"
-  CreateShortcut "$SMPROGRAMS\\十三页\\Uninstall.lnk" "$INSTDIR\\Uninstall.exe"
+  File /r "${source}/*.*"
   WriteUninstaller "$INSTDIR\\Uninstall.exe"
+  WriteRegStr HKCU "Software\\ThirteenPages" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages" "DisplayName" "十三页"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages" "DisplayVersion" "${appVersion}"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages" "Publisher" "linss813"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages" "DisplayIcon" "$INSTDIR\\Thirteen Pages.exe"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages" "UninstallString" '"$INSTDIR\\Uninstall.exe"'
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages" "QuietUninstallString" '"$INSTDIR\\Uninstall.exe" /S'
+  WriteRegDWORD HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages" "NoModify" 1
+  WriteRegDWORD HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages" "NoRepair" 1
+  CreateDirectory "$SMPROGRAMS\\十三页"
+  CreateShortCut "$SMPROGRAMS\\十三页\\十三页.lnk" "$INSTDIR\\Thirteen Pages.exe"
+  CreateShortCut "$SMPROGRAMS\\十三页\\卸载十三页.lnk" "$INSTDIR\\Uninstall.exe"
+  CreateShortCut "$DESKTOP\\十三页.lnk" "$INSTDIR\\Thirteen Pages.exe"
 SectionEnd
+
 Section "Uninstall"
   Delete "$DESKTOP\\十三页.lnk"
-  RMDir /r "$SMPROGRAMS\\十三页"
+  Delete "$SMPROGRAMS\\十三页\\十三页.lnk"
+  Delete "$SMPROGRAMS\\十三页\\卸载十三页.lnk"
+  RMDir "$SMPROGRAMS\\十三页"
+  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ThirteenPages"
+  DeleteRegKey HKCU "Software\\ThirteenPages"
   RMDir /r "$INSTDIR"
 SectionEnd
-`);
-    const makensis = process.env.INK_MAKENSIS || "makensis";
-    run(makensis, ["-V3", script]);
+`,
+  );
+  try {
+    const makensis = findMakensis();
+    run(makensis.path, [script], {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        ...makensis.env,
+        // Legacy makensis on macOS refuses non-ASCII text under the C locale.
+        LANG: "en_US.UTF-8",
+        LC_ALL: "en_US.UTF-8",
+      },
+    });
+  } finally {
+    fs.rmSync(script, { force: true });
   }
+  return output;
 }
 
-// Package all requested targets. Runtime-server handles relative resources in
-// both installed and portable builds.
-try {
-  for (const target of requested) {
-    if (target === "darwin-arm64" || target === "darwin-x64") await buildMac(target);
-    else if (target === "win32-x64") await buildWindows();
-    else throw new Error(`Unknown target: ${target}`);
+function findMakensis() {
+  const candidates = [
+    { path: process.env.INK_MAKENSIS },
+    { path: "makensis" },
+  ];
+  const cache = path.join(osHomedir(), "Library/Caches/electron-builder");
+  if (fs.existsSync(cache)) {
+    for (const entry of fs.readdirSync(cache).sort().reverse()) {
+      if (!entry.startsWith("nsis-")) continue;
+      const root = path.join(cache, entry);
+      for (const child of fs.readdirSync(root)) {
+        const bundle = path.join(root, child);
+        for (const relative of ["mac/makensis", "makensis"])
+          candidates.push({
+            path: path.join(bundle, relative),
+            env: { NSISDIR: bundle },
+          });
+      }
+    }
   }
-  console.log(`Desktop packages are in ${path.relative(root, out)}`);
-} catch (error) {
-  console.error(error.message || error);
-  process.exitCode = 1;
+  for (const candidate of candidates) {
+    if (!candidate.path) continue;
+    if (candidate.path !== "makensis" && !fs.existsSync(candidate.path))
+      continue;
+    const probe = spawnSync(candidate.path, ["-VERSION"], {
+      encoding: "utf8",
+      env: { ...process.env, ...candidate.env },
+    });
+    if (probe.status === 0) return candidate;
+  }
+  throw Error(
+    "未找到 makensis。请先安装 NSIS（例如 macOS 执行 brew install nsis，或设置 INK_MAKENSIS 指向 makensis 可执行文件）。",
+  );
+}
+
+function osHomedir() {
+  return process.env.HOME || "";
 }
