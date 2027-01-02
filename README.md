@@ -2,9 +2,11 @@
 
 基于 TypeScript 的块编辑器 SDK，支持在线和本地工作区。独立页面与嵌入入口共用 BlockNote Core、Tiptap 与 ProseMirror。宿主可单独使用原生 JS、React、Vue 或 Shadow DOM 入口。
 
-## v0.3.1 发行测试版
+## v0.3.2 发行测试版
 
-本次修复首页打开失效文档和返回工作区时的 `documentId` 报错。刷新首页时，系统先检查登录状态与访问权限。未登录时显示登录窗口，已登录时优先恢复仍可访问的文档。直接打开邀请链接时，仍按链接权限验证。
+本次重点缩减桌面发行包体积并修正视频嵌入的显示比例。安装包不再原样存放整套 Electron 运行时：macOS 使用原生安装器承载高压缩应用，Windows 便携版改用 7-Zip 的 LZMA2 压缩。原有的本地文档、账号与登录状态继续保留。
+
+与 v0.3.1 相比，本地构建的 Apple 芯片安装版从 161.0 MB 降至 73.2 MB、便携版从 142.4 MB 降至 73.2 MB；Intel 安装版从 167.3 MB 降至 92.2 MB、便携版从 151.4 MB 降至 92.2 MB；Windows 便携版从 188.4 MB 降至 96.0 MB。Windows 安装版使用 NSIS 的 128 MB 字典 LZMA 压缩，为 107.5 MB（原 124.2 MB）；其主体是已经高度压缩的 Electron 运行时，继续缩小到一半超出了保留完整离线运行时的可行范围，因此没有为了数字牺牲兼容性或改成在线下载。
 
 - 登录后默认进入在线空间。远程模式只读写服务器空间，桌面「仅本机使用」只读写内嵌本机服务的 `rooms` 文件，两者都不会把浏览器旧缓存当作默认文档库。
 - 新空间在创建者的个人区提供《使用指南》，在协作区提供《协作指南》。两份文档都可以编辑和删除，删除后不会重复生成。
@@ -14,19 +16,19 @@
 - 在标题栏直接改名。Ctrl/⌘ + F 查找正文，编辑者可单项或全部替换。侧栏搜索支持在线文档标题和正文。
 - 在「更多 → 翻译文章」切换原文和译文。简繁转换在本机运行，其他语种依赖浏览器内置翻译和语言包。原文和代码不会改写。允许导出时可保存译文副本。
 
-[下载桌面版和 SDK](https://github.com/linss813/thirteen-pages/releases/tag/v0.3.1) · [SDK 接入](docs/sdk.md)
+[下载桌面版和 SDK](https://github.com/linss813/thirteen-pages/releases/tag/v0.3.2) · [SDK 接入](docs/sdk.md)
 
 | 文件 | 使用方式 |
 | --- | --- |
-| ThirteenPages-0.3.1-win32-x64-setup.exe | Windows x64 安装版，运行安装程序 |
-| ThirteenPages-0.3.1-win32-x64.zip | Windows x64 便携版，解压后运行 Thirteen Pages.exe |
-| ThirteenPages-0.3.1-darwin-arm64.dmg | Apple 芯片 Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
-| ThirteenPages-0.3.1-darwin-arm64.zip | Apple 芯片 Mac 便携版，解压后打开 Thirteen Pages.app |
-| ThirteenPages-0.3.1-darwin-x64.dmg | Intel Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
-| ThirteenPages-0.3.1-darwin-x64.zip | Intel Mac 便携版，解压后打开 Thirteen Pages.app |
-| inkleaf-0.3.1.tgz | 安装到前端项目，包含 ESM 入口与类型声明 |
+| ThirteenPages-0.3.2-win32-x64-setup.exe | Windows x64 安装版，运行安装向导 |
+| ThirteenPages-0.3.2-win32-x64-portable.7z | Windows x64 便携版，用 7-Zip 或支持 7z 的解压工具解压后运行 Thirteen Pages.exe |
+| ThirteenPages-0.3.2-darwin-arm64.dmg | Apple 芯片 Mac 安装版，打开磁盘映像，运行「安装十三页」 |
+| ThirteenPages-0.3.2-darwin-arm64-portable.dmg | Apple 芯片 Mac 便携版，运行「十三页便携版」，选择解压文件夹 |
+| ThirteenPages-0.3.2-darwin-x64.dmg | Intel Mac 安装版，打开磁盘映像，运行「安装十三页」 |
+| ThirteenPages-0.3.2-darwin-x64-portable.dmg | Intel Mac 便携版，运行「十三页便携版」，选择解压文件夹 |
+| inkleaf-0.3.2.tgz | 安装到前端项目，包含 ESM 入口与类型声明 |
 
-便携版已包含运行环境。将整个目录解压到可写位置，保留所有配套文件。Windows 安装程序按当前用户安装，无需管理员权限，会创建开始菜单和桌面快捷方式，并可在「设置 → 应用」或安装目录的 Uninstall.exe 卸载。macOS 安装版将应用拖入「应用程序」即可，需在系统设置中为未公证应用允许打开。测试版未做 Windows 发行签名或 Apple 公证，系统可能提示无法验证；可用发行页的 SHA256SUMS.txt 校验文件。
+便携版已包含运行环境。Windows 版请先完整解压到可写位置，保留所有配套文件；macOS 便携版在安装器中选择一个有写入权限的文件夹，应用会解压到那里的 `Thirteen Pages.app`，不会写入固定的系统目录。解压后均可直接运行程序，无需另外安装 Node.js 或 Electron。Windows 安装程序按当前用户安装，无需管理员权限，会创建开始菜单和桌面快捷方式，并可在「设置 → 应用」或安装目录的 Uninstall.exe 卸载。macOS 安装版会把应用安装到「应用程序」，也可选择其他位置，替换应用不会删除原有文档和账号。测试版未做 Windows 发行签名或 Apple 公证，系统可能提示无法验证；可用发行页的 SHA256SUMS.txt 校验文件。若访达提示无法验证 macOS 安装器，请在访达中右键它并选择「打开」。安装器写入应用后会移除下载隔离标记。
 
 便携版首次启动会在程序旁创建 `ThirteenPagesData`，移动前先退出程序，连同数据目录一起移动。安装版首次启动会在当前用户的应用数据目录创建 `ThirteenPagesData`：macOS 为 `~/Library/Application Support/ThirteenPagesData`，Windows 为 `%APPDATA%\ThirteenPagesData`。卸载不会删除该目录；升级请保留它，勿将个人数据随软件分发。
 
@@ -57,14 +59,14 @@ local
 
 ### 构建发行文件
 
-在 macOS 上完成下文的依赖安装与构建后，安装 NSIS（`brew install nsis`，也可用环境变量 `INK_MAKENSIS` 指向 makensis），再执行以下命令。打包脚本下载并校验 Electron 运行时，同时生成便携版和安装版，产物位于 `dist/release`。
+在 macOS 上完成下文的依赖安装与构建后，安装打包工具：`brew install nsis sevenzip xz`。Xcode 或 Command Line Tools 提供编译 macOS 原生安装器的 Clang 和系统 Cocoa SDK；NSIS、7zz 和 xz 也可分别通过 `INK_MAKENSIS`、`INK_7ZZ`、`INK_XZ` 指定。随后执行以下命令，打包脚本下载并校验 Electron 运行时，同时生成便携版和安装版，产物位于 `dist/release`。
 
 ```sh
 node desktop/package.mjs
 npm pack --pack-destination dist/release
 ```
 
-上面的命令构建 Windows x64 与 macOS Intel / Apple 芯片三个平台。只重建某个平台可运行 `node desktop/package.mjs darwin-arm64`（也支持 `darwin-x64`、`win32-x64`）；加 `--portable-only` 则只生成便携 ZIP。每个平台生成便携 ZIP，Windows 还会生成 NSIS 安装程序 `-setup.exe`，macOS 生成包含应用程序和「应用程序」替身的 DMG。macOS 安装版与便携版使用不同的数据位置标记，打包脚本会分别构建，不能直接互换。
+上面的命令构建 Windows x64 与 macOS Intel / Apple 芯片三个平台。只重建某个平台可运行 `node desktop/package.mjs darwin-arm64`（也支持 `darwin-x64`、`win32-x64`）；加 `--portable-only` 则只生成便携版。Windows 生成 NSIS 安装程序 `-setup.exe` 和 LZMA2 固实压缩的 `-portable.7z`；macOS 生成两个轻量 DMG：安装版内置应用安装器（`-darwin-*.dmg`），便携版内置解压器（`-darwin-*-portable.dmg`），均以压缩载荷携带应用。打包时会去掉依赖包的文档、测试、类型声明、重复的静态压缩副本和未使用的可选原生模块，并在瘦身后重新对 macOS 应用做临时签名。macOS 安装版与便携版使用不同的数据位置标记，打包脚本会分别构建，不能直接互换。
 
 ## 本地运行
 
@@ -106,7 +108,7 @@ pnpm e2e
 
 公网部署请设置 `INK_PUBLIC_URL=https://你的域名`（不带结尾斜杠），同时代理网页和 WebSocket。账号和找回功能只接受配置的 HTTPS 来源及本机开发地址。服务为单进程；登录会话以 SHA-256 摘要保存在受保护数据目录的 `sessions.json` 中，重启或更新服务不会让有效会话失效。默认数据目录为 `~/.config/inkleaf/rooms`，可设置 `INK_ROOMS`。请将整个目录置于静态目录和仓库之外，限制访问并备份。
 
-格式工具栏固定在顶栏下方。点击左侧向上箭头收起整行，点击顶栏侧栏按钮旁的向下箭头恢复。浏览器记住折叠状态。窄屏可横向滚动或点击两侧箭头查看其余工具。
+格式工具栏可在「更多 → 工具栏」选择三种位置：收在顶栏下方、并入顶栏一侧，或完全收起；也可以使用顶栏侧栏按钮旁的工具栏图标一键展开或收起。浏览器分别记住位置和折叠状态。窄屏可横向滚动或点击两侧箭头查看其余工具。
 
 ### 账号、空间与协作权限
 
