@@ -1,4 +1,4 @@
-name: Publish verified v0.3.1 packages
+name: Publish verified v0.3.2 packages
 on:
   push:
     branches: [main]
@@ -22,21 +22,27 @@ jobs:
           pnpm install --frozen-lockfile
       - name: Build and test
         run: |
-          brew install nsis
+          brew install nsis sevenzip xz
           pnpm test
           pnpm build
           node desktop/package.mjs
           pnpm pack --pack-destination dist/release
           cd dist/release
-          test -f ThirteenPages-0.3.1-win32-x64-setup.exe
-          for file in *.zip; do unzip -tq "$file"; done
+          test -f ThirteenPages-0.3.2-win32-x64-setup.exe
+          test -f ThirteenPages-0.3.2-win32-x64-portable.7z
+          test -f ThirteenPages-0.3.2-darwin-arm64.dmg
+          test -f ThirteenPages-0.3.2-darwin-arm64-portable.dmg
+          test -f ThirteenPages-0.3.2-darwin-x64.dmg
+          test -f ThirteenPages-0.3.2-darwin-x64-portable.dmg
+          test -f inkleaf-0.3.2.tgz
+          for file in *.7z; do 7zz t "$file"; done
           for file in *.dmg; do hdiutil verify "$file"; done
-          shasum -a 256 *.tgz *.zip *.dmg *.exe > SHA256SUMS.txt
+          shasum -a 256 *.tgz *.7z *.dmg *.exe > SHA256SUMS.txt
       - name: Publish preview
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist/release
-          gh release create v0.3.1 *.zip *.dmg *.exe *.tgz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --prerelease --title '十三页 v0.3.1' \
-            --notes '修复首页误报邀请失效及返回工作区时的 documentId 错误。刷新首页先验证登录状态和文档访问权限。包含 Windows x64、macOS Apple Silicon 和 Intel 安装版与便携版、SDK 0.3.1 和 SHA-256 校验文件。macOS 使用临时签名，未公证。Windows 测试版未做发行签名。'
+          gh release create v0.3.2 *.7z *.dmg *.exe *.tgz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title '十三页 v0.3.2' \
+            --notes '重点缩减桌面发行包体积并修正视频嵌入样式。macOS 改用原生安装器承载高压缩应用，Windows 便携版改用 7z。包含 Windows x64、macOS Apple Silicon 和 Intel 安装版与便携版、SDK 0.3.2 和 SHA-256 校验文件。macOS 使用临时签名，未公证。Windows 测试版未做发行签名。'
