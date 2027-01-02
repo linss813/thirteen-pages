@@ -26,17 +26,29 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
   if (!fs.existsSync(admin))
     fs.writeFileSync(admin, token(), { mode: 0o600, flag: "wx" });
   const temporary = dir + "/../temporary-smtp.json";
-  const systemMail = () =>
-    db.mail ||
-    (fs.existsSync(temporary)
+  const bootstrapMail = () =>
+    fs.existsSync(temporary)
       ? JSON.parse(fs.readFileSync(temporary, "utf8"))
-      : null);
+      : null;
+  const systemMail = () =>
+    db.systemMail || bootstrapMail();
+  // Global mail is an optional shared sender. It never becomes the sender for
+  // account recovery or login codes: those always belong to systemMail.
+  const globalMail = () => db.globalMail || systemMail();
+  const spaceMail = (space) => space?.mail || globalMail();
   const db = fs.existsSync(path)
     ? JSON.parse(fs.readFileSync(path, "utf8"))
     : { users: {}, spaces: {} };
   function save() {
     fs.writeFileSync(path + ".tmp", JSON.stringify(db), { mode: 0o600 });
     fs.renameSync(path + ".tmp", path);
+  }
+  // Upgrades from the unified sender always become the dedicated system
+  // sender. Existing per-space senders remain space overrides.
+  if (Object.prototype.hasOwnProperty.call(db, "mail")) {
+    if (!db.systemMail) db.systemMail = db.mail;
+    delete db.mail;
+    save();
   }
   // Sessions are bearer credentials, so persist only their SHA-256 digests.
   // Keeping them on disk lets a server restart or deployment preserve logins.
@@ -320,8 +332,19 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
     Object.values(db.users).find(
       (u) => u.email === email(name) || u.name.toLowerCase() === email(name),
     );
-  function publicMail() {
-    const current = systemMail();
+  function publicMail(scope, space) {
+    const own =
+      scope === "system"
+        ? db.systemMail
+        : scope === "global"
+          ? db.globalMail
+          : space?.mail;
+    const current =
+      scope === "system"
+        ? systemMail()
+        : scope === "global"
+          ? globalMail()
+          : spaceMail(space);
     if (!current) return null;
     return {
       host: current.host,
@@ -329,7 +352,21 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
       from: current.from,
       login: current.login,
       hasPassword: !!current.password,
-      source: db.mail ? "saved" : "bootstrap",
+      scope,
+      source: own
+        ? "saved"
+        : scope === "system"
+          ? "bootstrap"
+          : scope === "global"
+            ? db.systemMail
+              ? "system"
+              : "bootstrap"
+            : db.globalMail
+              ? "global"
+              : db.systemMail
+                ? "system"
+                : "bootstrap",
+      inherited: !own,
     };
   }
   function mailCandidate(b, stored) {
@@ -457,7 +494,7 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
       } else if (a === "login-code") {
         check(valid(address), "请填写有效邮箱");
         const config = systemMail();
-        check(config, "尚未配置全局发件邮箱");
+        check(config, "尚未配置系统发件邮箱");
         const budget = takeMail(address);
         const account = Object.values(db.users).find(
           (item) => item.email === address,
@@ -520,7 +557,7 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
       } else if (a === "forgot") {
         check(valid(address), "请填写邮箱");
         const config = systemMail();
-        check(config, "尚未配置全局发件邮箱");
+        check(config, "尚未配置系统发件邮箱");
         takeMail(address);
         const account = find(address);
         if (account) {
@@ -557,7 +594,7 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
         const key = "manager" + account.id + entry.id;
         if (a === "code") {
           const config = systemMail();
-          check(config, "尚未配置全局发件邮箱");
+          check(config, "尚未配置系统发件邮箱");
           takeMail(address);
           const code = String(randomInt(100000, 1000000));
           codes.set(key, {
@@ -585,47 +622,86 @@ export function accounts(dir, wss, rooms, sendMail, now = Date.now) {
           login(account, entry.id);
         }
       } else if (a === "mail" || a === "mailTest") {
-        // One global sender for verification codes, password resets and
-        // management recovery. The admin token is required even when an
-        // account is signed in, and the password is never sent back to the UI.
-        let authorized = false;
-        try {
-          authorized =
-            clean(b.admin) === fs.readFileSync(admin, "utf8").trim();
-        } catch {}
-        check(authorized, "管理令牌不正确");
-        if (a === "mail" && b.read === true) {
-          res.end(JSON.stringify({ ...view(u), mail: publicMail() }));
-          return;
+        // System mail is reserved for account security. Global mail is an
+        // optional shared default, and every space may override it. Inherited
+        // credentials are only reused for the same SMTP endpoint/account and
+        // are never copied into another scope without an explicit password.
+        const scope =
+          b.scope === undefined ? "system" : clean(b.scope);
+        check(
+          ["system", "global", "space"].includes(scope),
+          "未知邮箱配置范围",
+        );
+        if (scope === "space") {
+          check(
+            u && s && s.creator === u.id,
+            "只有空间所有者可以配置空间邮箱",
+          );
+        } else {
+          let authorized = false;
+          try {
+            authorized =
+              clean(b.admin) === fs.readFileSync(admin, "utf8").trim();
+          } catch {}
+          check(authorized, "管理令牌不正确");
         }
+        const status = () =>
+          publicMail(scope, scope === "space" ? s : undefined);
+        const reply = (extra = {}) =>
+          res.end(JSON.stringify({ ...view(u), mail: status(), ...extra }));
+        if (a === "mail" && b.read === true) return reply();
         if (a === "mail" && b.clear === true) {
-          if (db.mail) {
-            delete db.mail;
-            save();
-          }
-          res.end(JSON.stringify({ ...view(u), mail: publicMail() }));
-          return;
+          if (scope === "system") delete db.systemMail;
+          else if (scope === "global") delete db.globalMail;
+          else delete s.mail;
+          save();
+          return reply();
         }
-        const config = mailCandidate(b, systemMail());
+        const own =
+          scope === "system"
+            ? db.systemMail
+            : scope === "global"
+              ? db.globalMail
+              : s.mail;
+        const inherited =
+          scope === "system"
+            ? bootstrapMail()
+            : scope === "global"
+              ? systemMail()
+              : globalMail();
+        const requestedHost = clean(b.host).toLowerCase(),
+          requestedPort = Number(b.port),
+          requestedLogin = clean(b.name ?? b.login);
+        const canReuseInherited =
+          !own &&
+          inherited &&
+          inherited.host === requestedHost &&
+          inherited.port === requestedPort &&
+          inherited.login === requestedLogin;
+        const config = mailCandidate(b, own || (canReuseInherited ? inherited : null));
         if (a === "mailTest") {
           const recipient = email(b.testEmail) || u?.email;
           check(valid(recipient), "请填写测试收件邮箱");
           limit("mailtest", 20);
+          const label =
+            scope === "system"
+              ? "系统发件邮箱"
+              : scope === "global"
+                ? "全局邮箱配置"
+                : `空间「${s.name}」的邮箱配置`;
           await mail(
             config,
             recipient,
-            "十三页 · 邮箱配置测试",
-            "如果你收到这封邮件，说明十三页的全局邮箱配置可以正常发信。\n此邮件由系统自动发送，无需回复。",
+            `十三页 · ${scope === "system" ? "系统邮件" : scope === "global" ? "全局邮箱" : "空间邮箱"}测试`,
+            `如果你收到这封邮件，说明${label}可以正常发信。\n此邮件为配置测试，无需回复。`,
           );
-          res.end(
-            JSON.stringify({ ...view(u), mail: publicMail(), tested: recipient }),
-          );
-          return;
+          return reply({ tested: recipient });
         }
-        db.mail = config;
+        if (scope === "system") db.systemMail = config;
+        else if (scope === "global") db.globalMail = config;
+        else s.mail = config;
         save();
-        res.end(JSON.stringify({ ...view(u), mail: publicMail() }));
-        return;
+        return reply();
       } else if (a !== "state") {
         check(u, "请先登录");
         if (a === "space") selected = newSpace(u, name);

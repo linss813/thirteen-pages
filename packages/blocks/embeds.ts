@@ -283,7 +283,13 @@ function preview(type: string, source: string) {
   media.controls = true;
   for (const event of ["mousedown", "click", "keydown"])
     media.addEventListener(event, (ev) => ev.stopPropagation());
-  media.preload = "none";
+  // Let the browser load the first frame instead of showing a dark empty box.
+  // Playback still waits for the reader to press play.
+  media.preload = type === "videoEmbed" ? "auto" : "none";
+  if (media instanceof HTMLVideoElement) {
+    media.playsInline = true;
+    media.setAttribute("playsinline", "");
+  }
   media.src = source;
   media.onerror = () => {
     const msg = document.createElement("p");

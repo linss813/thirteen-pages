@@ -49,6 +49,7 @@ import {
   Ellipsis,
   ChevronRight,
   ChevronDown,
+  ChevronUp,
   Download,
   Upload,
   Eye,
@@ -987,13 +988,68 @@ function languageControl(parent: HTMLElement, compact = false) {
   );
   return languageButton;
 }
+type ToolbarPlacement = "below" | "inline";
+function toolbarPlacement(): ToolbarPlacement {
+  try {
+    return localStorage.getItem("ink-toolbar-placement") === "inline"
+      ? "inline"
+      : "below";
+  } catch {
+    return "below";
+  }
+}
+function toolbarCollapsed() {
+  try {
+    return localStorage.getItem("ink-toolbar-collapsed") === "1";
+  } catch {
+    return false;
+  }
+}
+function toggleToolbarPlacement() {
+  try {
+    localStorage.setItem(
+      "ink-toolbar-placement",
+      toolbarPlacement() === "below" ? "inline" : "below",
+    );
+  } catch {
+    return;
+  }
+  topbar();
+}
+function setToolbarCollapsed(collapsed: boolean) {
+  try {
+    localStorage.setItem("ink-toolbar-collapsed", collapsed ? "1" : "0");
+  } catch {
+    return;
+  }
+  topbar();
+}
 function topbar() {
   if (!current) return;
   clearTools();
   $("#top").classList.remove("tools-active");
   const dock = $("#dock");
+  const placement = toolbarPlacement();
+  const collapsed = toolbarCollapsed();
+  const shell = $("main");
+  shell.classList.toggle("toolbar-below", placement === "below");
+  shell.classList.toggle("toolbar-inline", placement === "inline");
+  shell.classList.toggle("toolbar-collapsed", collapsed);
   dock.hidden = readonly;
   $("main").classList.toggle("preview", readonly);
+  let unfold = dock.querySelector<HTMLButtonElement>(".toolbar-unfold");
+  if (!unfold) {
+    unfold = document.createElement("button");
+    unfold.type = "button";
+    unfold.className = "toolbar-unfold";
+    unfold.append(createElement(ChevronDown));
+    const label = document.createElement("span");
+    label.textContent = tr("展开工具栏");
+    unfold.append(label);
+    unfold.title = unfold.ariaLabel = tr("展开工具栏");
+    unfold.onclick = () => setToolbarCollapsed(false);
+    dock.append(unfold);
+  }
   const t = $("#top");
   t.replaceChildren();
   if (roomTools && !account.name && !localManager) languageControl(t, true);
@@ -1050,7 +1106,8 @@ function topbar() {
       },
       true,
     );
-  t.querySelector(".spacer")?.append(dock);
+  if (placement === "inline") t.querySelector(".spacer")?.append(dock);
+  else t.after(dock);
   t.append(outlineButton);
   const ex = button(t, Download, tr("导出"), () =>
     menu(ex, [
@@ -1099,6 +1156,18 @@ function topbar() {
             ? [[Download, tr("保存为本地副本"), roomTools.copy]]
             : []
           : actions(current)),
+        [
+          placement === "below" ? ChevronUp : ChevronDown,
+          placement === "below"
+            ? tr("工具栏并回顶部栏")
+            : tr("工具栏移到顶部栏下方"),
+          toggleToolbarPlacement,
+        ],
+        [
+          collapsed ? ChevronDown : ChevronUp,
+          collapsed ? tr("展开格式工具栏") : tr("收起格式工具栏"),
+          () => setToolbarCollapsed(!collapsed),
+        ],
       ]),
     true,
   );
@@ -1106,9 +1175,13 @@ function topbar() {
 }
 function syncDockOverflow() {
   const bar = document.querySelector<HTMLElement>(
-    "#top #dock .ink-bar.pinned",
+    "#dock .ink-bar.pinned",
   );
   if (!bar) return;
+  if (getComputedStyle(bar).display === "none") {
+    bar.classList.remove("dock-fade-start", "dock-fade-end");
+    return;
+  }
   const max = bar.scrollWidth - bar.clientWidth;
   bar.classList.toggle("dock-fade-start", bar.scrollLeft > 2);
   bar.classList.toggle("dock-fade-end", max > 2 && bar.scrollLeft < max - 2);
@@ -1294,7 +1367,10 @@ async function open(d: Doc) {
     },
   });
   const bar = $("#edit .ink-bar.pinned");
-  if (bar) $("#dock").append(bar);
+  if (bar) {
+    $("#dock").append(bar);
+    requestAnimationFrame(syncDockOverflow);
+  }
 }
 let creating: Promise<void> | undefined;
 function create(d: Doc) {
@@ -1885,7 +1961,9 @@ type MailConfig = {
   from: string;
   login: string;
   hasPassword: boolean;
-  source: "saved" | "bootstrap";
+  source: "saved" | "bootstrap" | "system" | "global";
+  scope?: "system" | "global" | "space";
+  inherited?: boolean;
 };
 let onlineSelected = false,
   localManager = false;
@@ -2423,8 +2501,9 @@ function accountSettingsDialog(mode: string, token = "") {
     forgot: "忘记密码",
     reset: "重置密码",
     account: "账号与空间",
-    mail: "空间发件邮箱",
-    global: "系统发件邮箱",
+    spaceMail: "空间邮箱设置",
+    globalMail: "全局邮箱设置",
+    systemMail: "系统邮件设置",
     members: "空间成员",
   };
   const dlg = folderDialog(tr(labels[mode]));
@@ -2477,9 +2556,10 @@ function accountSettingsDialog(mode: string, token = "") {
     const settings = document.createElement("div");
     settings.className = "account-actions";
     form.append(settings);
-    if (s.owner) settings.append(go("members"));
+    if (s.owner) settings.append(go("members"), go("spaceMail"));
     settings.append(
-      go("global"),
+      go("systemMail"),
+      go("globalMail"),
       action("退出登录", async () => {
         await flush();
         await requestAccount("logout");
@@ -2738,15 +2818,18 @@ function authTabs(form: HTMLElement, active: "login" | "email-login") {
   form.append(tabs);
 }
 
-function accountMailDialog() {
+function accountMailDialog(initial: "system" | "global" | "space" = "system") {
   if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
   if (authCooldownTimer) {
     clearInterval(authCooldownTimer);
     authCooldownTimer = undefined;
   }
-  const dlg = folderDialog(tr("全局发件邮箱"));
-  dlg.classList.add("auth-modal", "mail-modal");
-  // The custom header below replaces the generic dialog heading.
+  let scope = initial;
+  if (scope === "space" && !cloud?.owner) scope = "system";
+  const scopeLabel =
+    scope === "system" ? "系统邮件" : scope === "global" ? "全局邮箱" : "空间邮箱";
+  const dlg = folderDialog(tr("邮箱设置"));
+  dlg.classList.add("auth-modal", "mail-modal", "mail-" + scope);
   dlg.replaceChildren();
   const intro = document.createElement("div");
   intro.className = "mail-intro";
@@ -2755,19 +2838,77 @@ function accountMailDialog() {
   mark.append(createElement(MailCheck));
   const words = document.createElement("div");
   const heading = document.createElement("strong");
-  heading.textContent = tr("全局发件邮箱");
+  heading.textContent = tr(
+    scope === "system"
+      ? "系统邮件设置"
+      : scope === "global"
+        ? "全局邮箱设置"
+        : "空间邮箱设置",
+  );
   const subtitle = document.createElement("p");
   subtitle.textContent = tr(
-    "统一配置后，登录验证码、密码重置链接和管理验证都使用这个邮箱发信。",
+    "系统邮件负责账号安全；全局邮箱与空间邮箱用于各自的发信，彼此独立。",
   );
   words.append(heading, subtitle);
   intro.append(mark, words);
+  const scopes = document.createElement("div");
+  scopes.className = "mail-scopes";
+  scopes.setAttribute("role", "tablist");
+  scopes.ariaLabel = tr("邮箱配置范围");
+  const choices = [
+    ["system", "系统邮件", ShieldCheck],
+    ["global", "全局邮箱", Mail],
+    ...(cloud?.owner ? [["space", "空间邮箱", Cloud] as const] : []),
+  ] as const;
+  for (const [key, label, icon] of choices) {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.role = "tab";
+    tab.ariaSelected = String(key === scope);
+    tab.className = key === scope ? "active" : "";
+    tab.append(createElement(icon));
+    const text = document.createElement("span");
+    text.textContent = tr(label);
+    tab.append(text);
+    tab.onclick = () => {
+      if (key !== scope) accountMailDialog(key);
+    };
+    scopes.append(tab);
+  }
   const form = document.createElement("form");
   form.className = "account-form mail-form";
-  dlg.append(intro, form);
-  const token = authField(form, "管理令牌", "输入服务器管理令牌", "password");
-  token.autocomplete = "off";
-  const tokenRow = token.closest(".auth-field")!;
+  dlg.append(intro, scopes, form);
+  const status = authStatus(form);
+  const state = document.createElement("div");
+  state.className = "mail-state empty";
+  const stateSummary = document.createElement("span");
+  stateSummary.textContent = tr("读取当前配置");
+  state.append(stateSummary);
+  const note = document.createElement("p");
+  note.className = "mail-scope-note";
+  const noteIcon = createElement(scope === "system" ? Lock : Info);
+  noteIcon.setAttribute("aria-hidden", "true");
+  const noteText = document.createElement("span");
+  noteText.textContent = tr(
+    scope === "system"
+      ? "仅用于登录验证码、密码重置和管理员验证。修改全局邮箱或空间邮箱不会影响这里的配置。"
+      : scope === "global"
+        ? "全局邮箱是可选的统一发件配置，新空间默认继承它；未配置时沿用系统邮件。"
+        : "仅用于当前空间的发信；未配置时继承全局邮箱，全局邮箱也未设置时沿用系统邮件。",
+  );
+  note.append(noteIcon, noteText);
+  form.append(status, state, note);
+  const fields = document.createElement("div");
+  fields.className = "mail-grid";
+  form.append(fields);
+  const token = scope === "space" ? null : authField(
+    form,
+    "管理令牌",
+    "输入服务器管理令牌",
+    "password",
+  );
+  if (token) token.autocomplete = "off";
+  const tokenRow = token?.closest(".auth-field")!;
   const read = document.createElement("button");
   read.type = "button";
   read.className = "mail-read";
@@ -2775,14 +2916,10 @@ function accountMailDialog() {
   read.title = read.ariaLabel = tr("读取当前配置");
   const tokenLine = document.createElement("div");
   tokenLine.className = "mail-token-row";
-  tokenRow.replaceWith(tokenLine);
-  tokenLine.append(tokenRow, read);
-  const state = document.createElement("div");
-  state.className = "mail-state";
-  const status = authStatus(form);
-  const fields = document.createElement("div");
-  fields.className = "mail-grid";
-  form.append(status, state, fields);
+  if (tokenRow) tokenRow.replaceWith(tokenLine);
+  if (tokenRow) tokenLine.append(tokenRow, read);
+  else tokenLine.append(read);
+  form.append(tokenLine);
   const host = authField(fields, "SMTP 服务器", "例如 smtp.example.com");
   host.setAttribute("autocapitalize", "off");
   const port = authField(fields, "端口", "465");
@@ -2804,7 +2941,7 @@ function accountMailDialog() {
   hint.append(
     shared,
     document.createTextNode(
-      tr("支持 465 端口（SSL）与 587 端口（STARTTLS）。保存后，未填写密码时会沿用已保存的密码。"),
+      tr("支持 465 端口（SSL）与 587 端口（STARTTLS）。留空密码会沿用已保存的凭据；改用其他 SMTP 服务器时请填写对应密码。"),
     ),
   );
   fields.append(hint);
@@ -2820,8 +2957,8 @@ function accountMailDialog() {
   const save = document.createElement("button");
   save.type = "submit";
   save.className = "primary";
-  save.textContent = tr("保存全局配置");
-  save.title = save.ariaLabel = tr("保存全局配置");
+  save.textContent = tr(scope === "system" ? "保存系统邮箱" : scope === "global" ? "保存全局邮箱" : "保存空间邮箱");
+  save.title = save.ariaLabel = save.textContent;
   const test = document.createElement("button");
   test.type = "button";
   test.className = "mail-test";
@@ -2834,15 +2971,22 @@ function accountMailDialog() {
   const clear = document.createElement("button");
   clear.type = "button";
   clear.className = "mail-clear";
-  clear.textContent = tr("清除已保存配置");
+  clear.textContent = tr(scope === "space" ? "清除空间设置" : scope === "global" ? "清除全局设置" : "清除系统保存配置");
   clear.hidden = true;
   actions.append(clear);
   let busy = false;
   function showMail(value: MailConfig | null) {
     if (!value) {
       state.className = "mail-state empty";
-      state.textContent = tr("尚未配置全局发件邮箱");
+      state.textContent = tr(
+        scope === "system"
+          ? "尚未配置系统发件邮箱"
+          : scope === "global"
+            ? "尚未配置全局或系统发件邮箱"
+            : "尚未配置空间、全局或系统发件邮箱",
+      );
       clear.hidden = true;
+      password.value = "";
       password.placeholder = tr("请输入密码或授权码");
       return;
     }
@@ -2852,7 +2996,13 @@ function accountMailDialog() {
     const source = document.createElement("span");
     source.className = "mail-state-source";
     source.textContent = tr(
-      value.source === "bootstrap" ? "来自服务器邮箱配置文件" : "已保存",
+      value.source === "saved"
+        ? "已保存"
+        : value.source === "bootstrap"
+          ? "来自服务器配置文件"
+          : value.source === "system"
+            ? "继承系统邮件"
+            : "继承全局邮箱",
     );
     state.replaceChildren(summary, source);
     host.value = value.host;
@@ -2861,12 +3011,14 @@ function accountMailDialog() {
     name.value = value.login;
     password.value = "";
     password.placeholder = value.hasPassword
-      ? tr("已配置，留空保持不变")
+      ? tr(value.source === "saved" ? "已配置，留空保持不变" : "已继承，留空保持不变")
       : tr("请输入密码或授权码");
     clear.hidden = value.source !== "saved";
   }
   const payload = () => ({
-    admin: token.value,
+    scope,
+    space: cloud?.id,
+    admin: token?.value || "",
     host: host.value,
     port: port.value,
     email: email.value,
@@ -2887,30 +3039,38 @@ function accountMailDialog() {
       controls.forEach((item) => (item.disabled = false));
     }
   }
-  read.onclick = () =>
-    run(read, async () => {
-      const result = await requestAccount("mail", {
-        admin: token.value,
-        read: true,
-      });
-      showMail(result.mail || null);
-      setAuthStatus(
-        status,
-        result.mail
-          ? result.mail.source === "bootstrap"
-            ? "已读取服务器邮箱文件。可在这里保存为统一管理配置。"
-            : "已读取当前全局邮箱配置。"
-          : "还没有保存全局邮箱配置，请填写下面的信息。",
-        "ok",
-      );
+  async function loadConfig() {
+    const result = await requestAccount("mail", {
+      scope,
+      space: cloud?.id,
+      admin: token?.value || "",
+      read: true,
     });
+    showMail(result.mail || null);
+    setAuthStatus(
+      status,
+      result.mail
+        ? result.mail.source === "bootstrap"
+          ? "已读取服务器邮箱文件。可在这里保存为系统专用配置。"
+          : result.mail.source === "saved"
+            ? `已读取当前${scopeLabel}配置。`
+            : result.mail.source === "system"
+              ? "当前未单独保存，正在继承系统邮件。"
+              : "当前未单独保存，正在继承全局邮箱。"
+        : scope === "system"
+          ? "还没有保存系统邮箱，请填写下面的信息。"
+          : "还没有可用的发件邮箱，请填写下面的信息。",
+      "ok",
+    );
+  }
+  read.onclick = () => run(read, loadConfig);
   form.onsubmit = (event) => {
     event.preventDefault();
     void run(save, async () => {
       const result = await requestAccount("mail", payload());
       showMail(result.mail || null);
-      setAuthStatus(status, "全局发件邮箱已保存。", "ok");
-      notify(tr("已保存全局邮箱配置"));
+      setAuthStatus(status, `${scopeLabel}已保存。`, "ok");
+      notify(tr("已保存") + tr(scopeLabel));
     });
   };
   test.onclick = () =>
@@ -2920,6 +3080,7 @@ function accountMailDialog() {
         ...payload(),
         testEmail: testEmail.value,
       });
+      showMail(result.mail || null);
       setAuthStatus(
         status,
         "测试邮件已发送至 " + (result.tested || email.value),
@@ -2929,26 +3090,116 @@ function accountMailDialog() {
   clear.onclick = () =>
     run(clear, async () => {
       const result = await requestAccount("mail", {
-        admin: token.value,
+        scope,
+        space: cloud?.id,
+        admin: token?.value || "",
         clear: true,
       });
       showMail(result.mail || null);
       setAuthStatus(
         status,
         result.mail
-          ? "已清除界面保存的配置，目前仍在使用服务器邮箱配置文件。"
-          : "已清除保存的全局邮箱配置。",
+          ? "已清除保存的配置，目前仍在使用继承的发件邮箱。"
+          : `已清除保存的${scopeLabel}配置。`,
         "ok",
       );
     });
   dlg.show();
+  if (scope === "space") void run(read, loadConfig);
+}
+
+function renderResetPage(token: string) {
+  const page = document.createElement("div");
+  page.className = "reset-page";
+  const card = document.createElement("section");
+  card.className = "reset-card";
+  const brand = document.createElement("div");
+  brand.className = "reset-brand";
+  const mark = document.createElement("span");
+  mark.className = "auth-mark";
+  mark.innerHTML = logo;
+  const brandWords = document.createElement("span");
+  const title = document.createElement("strong");
+  title.textContent = tr("十三页");
+  const sub = document.createElement("small");
+  sub.textContent = tr("账号安全");
+  brandWords.append(title, sub);
+  brand.append(mark, brandWords);
+  const hero = document.createElement("div");
+  hero.className = "reset-hero";
+  const badge = document.createElement("span");
+  badge.className = "reset-badge";
+  badge.append(createElement(KeyRound));
+  const heading = document.createElement("h1");
+  heading.textContent = tr("设置新密码");
+  const lead = document.createElement("p");
+  lead.textContent = tr("请设置新的登录密码。重置后旧密码会立即失效，并自动登录当前账号。");
+  hero.append(badge, heading, lead);
+  const form = document.createElement("form");
+  form.className = "reset-form";
+  form.noValidate = true;
+  const password = authField(form, "新密码", "密码（至少 10 位）", "password");
+  password.autocomplete = "new-password";
+  const confirm = authField(form, "确认新密码", "再次输入新密码", "password");
+  confirm.autocomplete = "new-password";
+  const hint = document.createElement("span");
+  hint.className = "auth-hint";
+  hint.textContent = tr("密码需为 10–256 位，请使用只有你知道的密码。");
+  form.append(hint);
+  const status = authStatus(form);
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "reset-submit";
+  submit.textContent = tr("保存新密码并登录");
+  form.append(submit);
+  const footer = document.createElement("div");
+  footer.className = "reset-footer";
+  const note = document.createElement("span");
+  note.textContent = tr("重置链接 15 分钟内有效，仅可使用一次。");
+  const back = document.createElement("a");
+  back.href = location.pathname + location.search;
+  back.textContent = tr("返回登录");
+  footer.append(note, back);
+  card.append(brand, hero, form, footer);
+  page.append(card);
+  document.body.append(page);
+  let busy = false;
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    if (password.value !== confirm.value) {
+      setAuthStatus(status, "两次输入的密码不一致", "error");
+      confirm.focus();
+      return;
+    }
+    busy = true;
+    submit.disabled = true;
+    setAuthStatus(status, "");
+    try {
+      await requestAccount("reset", { password: password.value, token });
+      setAuthStatus(status, "密码已更新，正在进入你的工作区…", "ok");
+      setTimeout(() => {
+        history.replaceState({}, "", location.pathname + location.search);
+        location.reload();
+      }, 450);
+    } catch (error: any) {
+      setAuthStatus(status, error.message || String(error), "error");
+      busy = false;
+      submit.disabled = false;
+    }
+  };
+  password.focus();
 }
 
 function accountDialog(mode = account.name ? "account" : "login", token = "") {
   if (!accountEnabled) return notify(tr("请通过 HTTPS 或本机地址登录"));
   if (mode === "account" || mode === "members")
     return accountSettingsDialog(mode, token);
-  if (mode === "mail" || mode === "global") return accountMailDialog();
+  if (mode === "systemMail") return accountMailDialog("system");
+  if (mode === "globalMail" || mode === "global")
+    return accountMailDialog("global");
+  if (mode === "spaceMail" || mode === "mail")
+    return accountMailDialog("space");
   if (authCooldownTimer) {
     clearInterval(authCooldownTimer);
     authCooldownTimer = undefined;
@@ -3019,15 +3270,6 @@ function accountDialog(mode = account.name ? "account" : "login", token = "") {
     }
     form.append(row);
   }
-  function adminLink() {
-    const row = document.createElement("div");
-    row.className = "auth-admin";
-    const link = button(row, KeyRound, tr("管理员：配置发件邮箱"), () =>
-      accountDialog("global"),
-    );
-    link.className = "auth-link";
-    form.append(row);
-  }
   if (mode === "login") {
     authIntro(
       dlg,
@@ -3055,7 +3297,6 @@ function accountDialog(mode = account.name ? "account" : "login", token = "") {
       await finish(value);
     });
     switchLine("还没有账号？", [["免费注册", "register"]]);
-    adminLink();
   } else if (mode === "email-login") {
     authIntro(
       dlg,
@@ -3140,7 +3381,6 @@ function accountDialog(mode = account.name ? "account" : "login", token = "") {
       await finish(value);
     });
     switchLine("还没有账号？", [["免费注册", "register"]]);
-    adminLink();
   } else if (mode === "register") {
     authIntro(
       dlg,
@@ -3166,7 +3406,6 @@ function accountDialog(mode = account.name ? "account" : "login", token = "") {
       await finish(value);
     });
     switchLine("已有账号？", [["返回登录", "login"]]);
-    adminLink();
   } else if (mode === "forgot") {
     authIntro(
       dlg,
@@ -3181,7 +3420,6 @@ function accountDialog(mode = account.name ? "account" : "login", token = "") {
       accountDialog("login");
     });
     switchLine("想起密码了？", [["返回登录", "login"]]);
-    adminLink();
   } else if (mode === "reset") {
     authIntro(
       dlg,
@@ -3897,7 +4135,14 @@ async function boot() {
     );
   const target = routeId() || history.state?.room || "";
   const reset = /^#reset=([a-f0-9]{64})$/.exec(location.hash)?.[1];
-  if (reset) history.replaceState({}, "", location.pathname);
+  if (reset) {
+    // Password reset is a dedicated page. Keep the one-time token in the URL
+    // so a refresh does not silently discard the link.
+    document.documentElement.classList.add("reset-route");
+    ($("main") as HTMLElement).hidden = true;
+    renderResetPage(reset);
+    return;
+  }
   if (target) {
     await localView(false);
     await switchView(target, false);
@@ -3912,10 +4157,7 @@ async function boot() {
     // documents, even if an older build left an explicit-local session flag.
     await localView(false);
     const state = await requestAccount("state").catch(() => null);
-    if (reset) {
-      identify(state || {});
-      accountDialog("reset", reset);
-    } else if (state?.name) {
+    if (state?.name) {
       identify(state);
       if (cloud) await chooseOnline(cloud);
       else accountDialog("login");
@@ -4861,7 +5103,10 @@ async function joinRoom(id: string, signal: AbortSignal) {
       },
     });
     const bar = $("#edit .ink-bar.pinned");
-    if (bar) $("#dock").append(bar);
+    if (bar) {
+      $("#dock").append(bar);
+      requestAnimationFrame(syncDockOverflow);
+    }
     const emoji = $("#emoji");
     function renderMeta() {
       emoji.textContent = String(meta.get("emoji") || "📄").slice(0, 12);

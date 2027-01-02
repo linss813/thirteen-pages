@@ -916,4 +916,47 @@ export const messages: Record<string, [string, string]> = {
   // Protected document links
   "登录并继续": ["登入並繼續", "Sign in and continue"],
   "受保护的协作文档": ["受保護的協作文件", "Protected shared document"],
+  "文件夹及其中的所有子文件夹、文档都会被永久删除，无法恢复。": [
+    "資料夾及其中的所有子資料夾、文件都會被永久刪除，無法復原。",
+    "The folder, its subfolders, and every document inside will be permanently deleted.",
+  ],
+  "展开工具栏": ["展開工具列", "Show formatting toolbar"],
+  "工具栏并回顶部栏": ["工具列並回頂部列", "Move toolbar into header"],
+  "工具栏移到顶部栏下方": ["工具列移到頂部列下方", "Move toolbar below header"],
+  "展开格式工具栏": ["展開格式工具列", "Show formatting toolbar"],
+  "收起格式工具栏": ["收起格式工具列", "Hide formatting toolbar"],
+  "移至个人区后，空间成员将无法再看到此文档。已发出的邀请链接仍然有效。": [
+    "移至個人區後，空間成員將無法再看到此文件。已發出的邀請連結仍然有效。",
+    "Once moved to Personal, workspace members can no longer see this document. Existing invite links stay active.",
+  ],
+  "邮箱设置": ["信箱設定", "Email settings"],
+  "系统邮件设置": ["系統郵件設定", "System email"],
+  "全局邮箱设置": ["全域信箱設定", "Global mailbox"],
+  "空间邮箱设置": ["空間信箱設定", "Space mailbox"],
+  "系统邮件负责账号安全；全局邮箱与空间邮箱用于各自的发信，彼此独立。": [
+    "系統郵件負責帳號安全；全域信箱與空間信箱用於各自的寄信，彼此獨立。",
+    "System email handles account security. Global and space mailboxes send independently.",
+  ],
+  "邮箱配置范围": ["信箱設定範圍", "Mailbox scope"],
+  "仅用于当前空间的发信；未配置时继承全局邮箱，全局邮箱也未设置时沿用系统邮件。": [
+    "僅用於目前空間的寄信；未設定時繼承全域信箱，全域信箱也未設定時沿用系統郵件。",
+    "Used only for this space. Without a space override it inherits the global mailbox, then falls back to system email.",
+  ],
+  "支持 465 端口（SSL）与 587 端口（STARTTLS）。留空密码会沿用已保存的凭据；改用其他 SMTP 服务器时请填写对应密码。": [
+    "支援 465 連接埠（SSL）與 587 連接埠（STARTTLS）。留空密碼會沿用已儲存的憑證；改用其他 SMTP 伺服器時請填寫對應密碼。",
+    "Use port 465 (SSL) or 587 (STARTTLS). Leave the password empty to reuse saved credentials; enter the matching password when changing SMTP servers.",
+  ],
+  "账号安全": ["帳號安全", "Account security"],
+  "请设置新的登录密码。重置后旧密码将立即失效，并自动登录当前账号。": [
+    "請設定新的登入密碼。重設後舊密碼將立即失效，並自動登入目前帳號。",
+    "Choose a new password. The old password stops working immediately and this account is signed in automatically.",
+  ],
+  "密码需为 10–256 位，请使用只有你知道的密码。": [
+    "密碼需為 10–256 位，請使用只有你知道的密碼。",
+    "Use 10–256 characters and a password only you know.",
+  ],
+  "重置链接 15 分钟内有效，仅可使用一次。": [
+    "重設連結 15 分鐘內有效，僅可使用一次。",
+    "Reset links are valid for 15 minutes and can be used once.",
+  ],
 };

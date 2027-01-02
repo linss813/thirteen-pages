@@ -74,7 +74,9 @@ test("global mail settings, email-code login and outbound mail budgets", async (
       from: "global@example.org",
       login: "sender",
       hasPassword: true,
+      scope: "system",
       source: "saved",
+      inherited: false,
     });
     expect(settings.mail).not.toHaveProperty("password");
     // A blank password keeps the stored credential when other fields change.
@@ -94,7 +96,7 @@ test("global mail settings, email-code login and outbound mail budgets", async (
       from: "global@example.org",
       to: "bob@example.org",
     });
-    expect(out.at(-1).subject).toContain("邮箱配置测试");
+    expect(out.at(-1).subject).toContain("系统邮件测试");
 
     const mailCount = () =>
       out.filter((message) => message.subject.includes("登录验证码")).length;
