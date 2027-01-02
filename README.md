@@ -2,7 +2,9 @@
 
 基于 TypeScript 的块编辑器 SDK，支持在线和本地工作区。独立页面与嵌入入口共用 BlockNote Core、Tiptap 与 ProseMirror。宿主可单独使用原生 JS、React、Vue 或 Shadow DOM 入口。
 
-## v0.3 发行测试版
+## v0.3.1 发行测试版
+
+本次修复首页打开失效文档和返回工作区时的 `documentId` 报错。刷新首页时，系统先检查登录状态与访问权限。未登录时显示登录窗口，已登录时优先恢复仍可访问的文档。直接打开邀请链接时，仍按链接权限验证。
 
 - 登录后默认进入在线空间。远程模式只读写服务器空间，桌面「仅本机使用」只读写内嵌本机服务的 `rooms` 文件，两者都不会把浏览器旧缓存当作默认文档库。
 - 新空间在创建者的个人区提供《使用指南》，在协作区提供《协作指南》。两份文档都可以编辑和删除，删除后不会重复生成。
@@ -12,17 +14,17 @@
 - 在标题栏直接改名。Ctrl/⌘ + F 查找正文，编辑者可单项或全部替换。侧栏搜索支持在线文档标题和正文。
 - 在「更多 → 翻译文章」切换原文和译文。简繁转换在本机运行，其他语种依赖浏览器内置翻译和语言包。原文和代码不会改写。允许导出时可保存译文副本。
 
-[下载桌面版和 SDK](https://github.com/linss813/thirteen-pages/releases/tag/v0.3) · [SDK 接入](docs/sdk.md)
+[下载桌面版和 SDK](https://github.com/linss813/thirteen-pages/releases/tag/v0.3.1) · [SDK 接入](docs/sdk.md)
 
 | 文件 | 使用方式 |
 | --- | --- |
-| ThirteenPages-0.3-win32-x64-setup.exe | Windows x64 安装版，运行安装程序 |
-| ThirteenPages-0.3-win32-x64.zip | Windows x64 便携版，解压后运行 Thirteen Pages.exe |
-| ThirteenPages-0.3-darwin-arm64.dmg | Apple 芯片 Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
-| ThirteenPages-0.3-darwin-arm64.zip | Apple 芯片 Mac 便携版，解压后打开 Thirteen Pages.app |
-| ThirteenPages-0.3-darwin-x64.dmg | Intel Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
-| ThirteenPages-0.3-darwin-x64.zip | Intel Mac 便携版，解压后打开 Thirteen Pages.app |
-| inkleaf-0.3.0.tgz | 安装到前端项目，包含 ESM 入口与类型声明 |
+| ThirteenPages-0.3.1-win32-x64-setup.exe | Windows x64 安装版，运行安装程序 |
+| ThirteenPages-0.3.1-win32-x64.zip | Windows x64 便携版，解压后运行 Thirteen Pages.exe |
+| ThirteenPages-0.3.1-darwin-arm64.dmg | Apple 芯片 Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
+| ThirteenPages-0.3.1-darwin-arm64.zip | Apple 芯片 Mac 便携版，解压后打开 Thirteen Pages.app |
+| ThirteenPages-0.3.1-darwin-x64.dmg | Intel Mac 安装版，打开磁盘映像并将十三页拖入 Applications |
+| ThirteenPages-0.3.1-darwin-x64.zip | Intel Mac 便携版，解压后打开 Thirteen Pages.app |
+| inkleaf-0.3.1.tgz | 安装到前端项目，包含 ESM 入口与类型声明 |
 
 便携版已包含运行环境。将整个目录解压到可写位置，保留所有配套文件。Windows 安装程序按当前用户安装，无需管理员权限，会创建开始菜单和桌面快捷方式，并可在「设置 → 应用」或安装目录的 Uninstall.exe 卸载。macOS 安装版将应用拖入「应用程序」即可，需在系统设置中为未公证应用允许打开。测试版未做 Windows 发行签名或 Apple 公证，系统可能提示无法验证；可用发行页的 SHA256SUMS.txt 校验文件。
 

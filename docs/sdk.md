@@ -1,6 +1,6 @@
 # 十三页 · thirteen-pages SDK 接入
 
-在宿主工程执行 `npm install /实际路径/inkleaf-0.3.0.tgz`。使用 ESM 打包工具，运行于浏览器。选用框架入口时，宿主分别安装 React 18+ 与 react-dom 或 Vue 3。SSR 项目在客户端挂载阶段加载组件。
+在宿主工程执行 `npm install /实际路径/inkleaf-0.3.1.tgz`。使用 ESM 打包工具，运行于浏览器。选用框架入口时，宿主分别安装 React 18+ 与 react-dom 或 Vue 3。SSR 项目在客户端挂载阶段加载组件。
 
 ## 原生 JavaScript
 

@@ -14,7 +14,7 @@ const hashes = {
     "ecd177071a451c969516cc945187ea1c9dcd5c95804c852081e8d36a994c7600",
 };
 const version = "45.8.3";
-const appVersion = "0.3.0";
+const appVersion = "0.3.1";
 const selectedArch = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 const skipInstallers = process.argv.includes("--portable-only");
 
@@ -64,7 +64,7 @@ function buildApp(arch, installed) {
   // Portable and installed builds are separate app bundles: their channel
   // marker decides whether data lives beside the app or in appData.
   const folder =
-    "ThirteenPages-0.3-" + arch + (installed ? "-installed" : "");
+    "ThirteenPages-0.3.1-" + arch + (installed ? "-installed" : "");
   const dir = path.resolve("dist/desktop", folder);
   if (fs.existsSync(path.join(dir, "ThirteenPagesData")))
     throw Error("Move user data out of build directory first: " + dir);
@@ -79,7 +79,7 @@ function buildApp(arch, installed) {
       CFBundleDisplayName: "十三页",
       CFBundleIdentifier: "com.linss813.thirteenpages",
       CFBundleShortVersionString: appVersion,
-      CFBundleVersion: "3",
+      CFBundleVersion: "4",
     }))
       run("plutil", [
         "-replace",
@@ -159,7 +159,7 @@ function buildApp(arch, installed) {
 function buildDmg(built) {
   const dmg = path.resolve(
     "dist/release",
-    "ThirteenPages-0.3-" + built.arch + ".dmg",
+    "ThirteenPages-0.3.1-" + built.arch + ".dmg",
   );
   const stage = path.resolve(
     "dist/desktop",
@@ -193,7 +193,7 @@ function buildDmg(built) {
 function buildWindowsInstaller(built) {
   const output = path.resolve(
     "dist/release",
-    "ThirteenPages-0.3-" + built.arch + "-setup.exe",
+    "ThirteenPages-0.3.1-" + built.arch + "-setup.exe",
   );
   const script = path.resolve("dist/desktop", ".installer-win32-x64.nsi");
   const source = built.dir.split(path.sep).join("/");

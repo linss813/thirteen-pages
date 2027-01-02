@@ -114,7 +114,7 @@ const logo =
   '<svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#346ee8"/><path fill="#fff" d="M6 9q6-1 9 2v14q-3-3-9-2zm11 2q4-3 9-2v14q-5-1-9 2z"/><path stroke="#346ee8" stroke-width="1.4" d="m20 15 4-1m-4 5 4-1"/></svg>';
 const shell = `<aside><header><button id="workspace-brand" type="button">${logo}<strong>${tr("十三页")}</strong></button><span></span><div id="collapse"></div></header>
 <div id="nav"></div><section id="docs"></section><footer></footer></aside>
-<main><header id="top"></header><div id="dock" class="ink"></div><div id="reading"><div id="scroll"${routeId() || history.state?.room ? ' class="room-pending"' : ""}><article><div id="cover"></div><div class="title"><button id="emoji"></button><textarea rows="1" placeholder="${tr("无标题")}" aria-label="${tr("文档标题")}"></textarea></div><div id="edit"></div></article></div><nav id="outline" aria-label="${tr("章节目录")}" hidden></nav></div></main>
+<main><header id="top"></header><div id="dock" class="ink"></div><div id="reading"><div id="scroll"${routeId() ? ' class="room-pending"' : ""}><article><div id="cover"></div><div class="title"><button id="emoji"></button><textarea rows="1" placeholder="${tr("无标题")}" aria-label="${tr("文档标题")}"></textarea></div><div id="edit"></div></article></div><nav id="outline" aria-label="${tr("章节目录")}" hidden></nav></div></main>
 <div id="dropdown" hidden></div><div id="toast" hidden></div>`;
 const $ = (s: string) => document.querySelector(s) as HTMLElement;
 function button(
@@ -2026,7 +2026,7 @@ async function chooseOnline(space: Space) {
   panel.close();
   const first = space.docs[0];
   if (first) return switchView(first.id);
-  if (roomActive) await switchView("");
+  if (roomActive) await switchView("", true, undefined, true);
   onlineSelected = true;
   draw();
   if (space.edit) {
@@ -3794,7 +3794,7 @@ function renderGuestGate(message: string, id: string, loginRequired: boolean) {
   card.append(head, badge, title, note, actions, foot);
   loading.append(card);
 }
-async function switchView(id: string, push = true, local?: Doc) {
+async function switchView(id: string, push = true, local?: Doc, clearOnly = false) {
   if (
     push &&
     roomActive &&
@@ -3865,6 +3865,9 @@ async function switchView(id: string, push = true, local?: Doc) {
     }
     return joinRoom(id, session.signal);
   }
+  if (clearOnly) return;
+  if (!local && accountEnabled && !docs.length) return workspaceHome();
+  if (!local && !docs.length) await loadLocalDocs();
   await open(
     local ||
       docs.find(
@@ -3872,6 +3875,19 @@ async function switchView(id: string, push = true, local?: Doc) {
       ) ||
       docs[0],
   );
+}
+async function workspaceHome(previous?: string): Promise<void> {
+  const turn = routing;
+  const state = await requestAccount("state").catch(() => null);
+  if (turn !== routing || routeId()) return;
+  identify(state || {});
+  const accessible = previous && state?.spaces?.some(space =>
+    space.docs.some(doc => doc.id === previous),
+  );
+  if (accessible) return switchView(previous, false);
+  history.replaceState({}, "", location.pathname + location.search);
+  if (cloud) return chooseOnline(cloud);
+  accountDialog("login");
 }
 async function boot() {
   panel = modal($(".shell"), tr("十三页"));
@@ -4203,7 +4219,7 @@ async function boot() {
       },
       true,
     );
-  const target = routeId() || history.state?.room || "";
+  const target = routeId();
   const reset = /^#reset=([a-f0-9]{64})$/.exec(location.hash)?.[1];
   if (reset) {
     // Password reset is a dedicated page. Keep the one-time token in the URL
@@ -4223,21 +4239,8 @@ async function boot() {
     await localView(true);
     await switchView("", false);
   } else {
-    // Server storage is the only default. Do not read or create IndexedDB
-    // documents, even if an older build left an explicit-local session flag.
     await localView(false);
-    const state = await requestAccount("state").catch(() => null);
-    if (state?.name) {
-      identify(state);
-      if (cloud) await chooseOnline(cloud);
-      else accountDialog("login");
-    } else {
-      identify({});
-      // Desktop "local" mode uses its embedded HTTP server backed by local
-      // files; remote mode uses the configured server. Neither opens browser
-      // cache as a workspace.
-      accountDialog("login");
-    }
+    await workspaceHome(history.state?.room);
   }
   window.addEventListener("focus", async () => {
     if (!accountEnabled) return;

@@ -1,4 +1,4 @@
-name: Publish verified v0.3 packages
+name: Publish verified v0.3.1 packages
 on:
   push:
     branches: [main]
@@ -28,7 +28,7 @@ jobs:
           node desktop/package.mjs
           pnpm pack --pack-destination dist/release
           cd dist/release
-          test -f ThirteenPages-0.3-win32-x64-setup.exe
+          test -f ThirteenPages-0.3.1-win32-x64-setup.exe
           for file in *.zip; do unzip -tq "$file"; done
           for file in *.dmg; do hdiutil verify "$file"; done
           shasum -a 256 *.tgz *.zip *.dmg *.exe > SHA256SUMS.txt
@@ -37,6 +37,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist/release
-          gh release create v0.3 *.zip *.dmg *.exe *.tgz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --prerelease --title '十三页 v0.3' \
-            --notes '新增空间文档管理器、个人使用指南和协作指南。改进工具栏收起与展开、音视频嵌入、登录布局和列表对齐。系统邮件改由服务器后台配置。包含 Windows x64、macOS Apple Silicon 和 Intel 的安装版与便携版、SDK 0.3.0 和 SHA-256 校验文件。macOS 使用临时签名，未公证。Windows 测试版未做发行签名。'
+          gh release create v0.3.1 *.zip *.dmg *.exe *.tgz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title '十三页 v0.3.1' \
+            --notes '修复首页误报邀请失效及返回工作区时的 documentId 错误。刷新首页先验证登录状态和文档访问权限。包含 Windows x64、macOS Apple Silicon 和 Intel 安装版与便携版、SDK 0.3.1 和 SHA-256 校验文件。macOS 使用临时签名，未公证。Windows 测试版未做发行签名。'
